@@ -15,19 +15,20 @@ jobs:
   check:
     uses: ./.github/workflows/ci.yml
 
-  release:
-    needs: check
+  # Runs next to the checks. Dependencies execute code while they are built, so
+  # this job cannot write to the repository.
+  build:
     runs-on: windows-latest
     timeout-minutes: 30
-    permissions:
-      contents: write
     defaults:
       run:
         shell: bash
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
 
@@ -46,10 +47,35 @@ jobs:
           command -v iscc || [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
           bash scripts/package.sh
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages
+          path: |
+            dist/*.exe
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [check, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: dist
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
         run: |
+          (cd dist && sha256sum --check ./*.sha256)
           # Versions such as 0.1.0-alpha.1 are marked as pre-releases.
           case "$TAG" in *-*) kind=--prerelease ;; *) kind= ;; esac
-          gh release create "$TAG" dist/*.exe dist/*.zip dist/*.sha256 --verify-tag --generate-notes --title "TTPal $TAG" $kind
+          gh release create "$TAG" dist/* --verify-tag --generate-notes --title "TTPal $TAG" $kind

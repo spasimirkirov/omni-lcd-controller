@@ -92,15 +92,6 @@ impl Profile {
             looping: self.looping,
         })
     }
-
-    pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
-        write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
-        Ok(())
-    }
-
-    pub fn import(path: &Path) -> Result<Self, ConfigError> {
-        Ok(serde_json::from_slice(&fs::read(path)?)?)
-    }
 }
 
 /// The orientation belongs to the display, not to the profile, so that profiles
@@ -158,13 +149,13 @@ impl Config {
     /// aside, never overwritten; the second value explains that to the user.
     pub fn load(path: &Path) -> (Self, Option<String>) {
         let bytes = match fs::read(path) {
-            Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
-            Err(e) => return (Self::default(), Some(format!("Cannot read settings: {e}"))),
+            result => result,
         };
-        let problem = match serde_json::from_slice::<Self>(&bytes) {
-            Ok(config) if config.schema_version == SCHEMA_VERSION => return (config, None),
-            Ok(config) => format!("unknown version {}", config.schema_version),
+        let problem = match bytes.map(|bytes| serde_json::from_slice::<Self>(&bytes)) {
+            Ok(Ok(config)) if config.schema_version == SCHEMA_VERSION => return (config, None),
+            Ok(Ok(config)) => format!("unknown version {}", config.schema_version),
+            Ok(Err(e)) => e.to_string(),
             Err(e) => e.to_string(),
         };
         let seconds = std::time::UNIX_EPOCH
@@ -277,5 +268,18 @@ mod tests {
             assert!(backup.path().extension().unwrap() == "bak");
             assert_eq!(fs::read_to_string(backup.path()).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn settings_that_cannot_be_read_are_kept() {
+        let dir = std::env::temp_dir().join(format!("ttpal-locked-{}", std::process::id()));
+        let path = dir.join("config.json");
+        // Reading a folder fails like reading a damaged or protected file.
+        fs::create_dir_all(&path).unwrap();
+        let (config, notice) = Config::load(&path);
+        config.save(&path).unwrap();
+        assert!(notice.unwrap().contains(".bak"));
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

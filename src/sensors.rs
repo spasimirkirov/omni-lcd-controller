@@ -169,9 +169,9 @@ fn poll(shared: &Shared) {
         if wants_cpu {
             let now = windows::cpu_ticks();
             if let (Some((idle, total)), Some((idle_before, total_before))) = (now, cpu) {
-                let elapsed: u64 = total - total_before;
+                let elapsed = total.saturating_sub(total_before);
                 if elapsed > 0 {
-                    let busy = elapsed.saturating_sub(idle - idle_before);
+                    let busy = elapsed.saturating_sub(idle.saturating_sub(idle_before));
                     readings.push((CpuLoad, busy as f32 / elapsed as f32 * 100.0));
                 }
             }

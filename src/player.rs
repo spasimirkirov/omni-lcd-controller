@@ -1,6 +1,7 @@
 //! One worker thread per display. Workers share nothing, so a slow or
 //! disconnected display cannot affect another one.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -78,30 +79,42 @@ impl Player {
         let (sender, commands) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = status.clone();
+        let crashed = status.clone();
+        let work = move || {
+            // Built here because decoders cannot move between threads.
+            let worker = Worker {
+                driver,
+                commands,
+                shared,
+                status: Status::default(),
+                playback: None,
+                speed: 1.0,
+                interval: interval(max_fps),
+                retry_at: Some(Instant::now()),
+                auto_reconnect: true,
+                brightness: None,
+                retry_delay: FIRST_RETRY,
+                slot: Instant::now(),
+                last_sent: None,
+                sensors,
+                layer: Layer::default(),
+                quality: 85,
+                coolant_read: None,
+            };
+            worker.run();
+        };
         let thread = thread::Builder::new()
             .name("display".into())
             .spawn(move || {
-                // Built here because decoders cannot move between threads.
-                let worker = Worker {
-                    driver,
-                    commands,
-                    shared,
-                    status: Status::default(),
-                    playback: None,
-                    speed: 1.0,
-                    interval: interval(max_fps),
-                    retry_at: Some(Instant::now()),
-                    auto_reconnect: true,
-                    brightness: None,
-                    retry_delay: FIRST_RETRY,
-                    slot: Instant::now(),
-                    last_sent: None,
-                    sensors,
-                    layer: Layer::default(),
-                    quality: 85,
-                    coolant_read: None,
-                };
-                worker.run();
+                // The panic itself is in the log.
+                if catch_unwind(AssertUnwindSafe(work)).is_err() {
+                    *lock(&crashed) = Status {
+                        device_error: Some(
+                            "TTPal had an internal error. Restart it to continue.".into(),
+                        ),
+                        ..Status::default()
+                    };
+                }
             })?;
         Ok(Self {
             commands: Some(sender),
@@ -502,7 +515,10 @@ impl Worker {
     }
 
     fn device_failed(&mut self, error: String) {
-        log::warn!("display failed: {error}");
+        // An unplugged display fails again on every retry; once is enough.
+        if self.status.device_error.as_ref() != Some(&error) {
+            log::warn!("display failed: {error}");
+        }
         self.driver.disconnect();
         self.status.connected = false;
         self.status.device_error = Some(error);
@@ -735,5 +751,31 @@ mod tests {
         sleep(200);
         assert_eq!(count(&log), stopped);
         assert!(!player.status().playing);
+    }
+
+    #[test]
+    fn a_crash_is_reported() {
+        struct Broken;
+        impl DisplayDriver for Broken {
+            fn capabilities(&self) -> DisplayCapabilities {
+                CAPS
+            }
+            fn connect(&mut self) -> Result<(), DriverError> {
+                panic!("test")
+            }
+            fn disconnect(&mut self) {}
+            fn send_frame(&mut self, _: &EncodedFrame) -> Result<FrameReceipt, DriverError> {
+                unreachable!()
+            }
+        }
+        let sensors = Arc::new(Sensors::start().unwrap());
+        let player = Player::spawn(Box::new(Broken), 30, sensors).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while player.status().device_error.is_none() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let status = player.status();
+        assert!(!status.connected);
+        assert!(status.device_error.unwrap().contains("internal error"));
     }
 }

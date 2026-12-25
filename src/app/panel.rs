@@ -19,7 +19,7 @@ use ttpal::system;
 
 use super::library::{self, Library};
 use super::preview::Preview;
-use super::{autostart, report};
+use super::{autostart, report, shell};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
 
@@ -186,6 +186,26 @@ pub enum Command {
     },
     DismissNotice,
     Rescan,
+    OpenLink {
+        link: Link,
+    },
+}
+
+/// The page can only open these addresses.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    Donate,
+    Source,
+}
+
+impl Link {
+    fn address(self) -> &'static str {
+        match self {
+            Self::Donate => "https://ko-fi.com/skirov",
+            Self::Source => "https://github.com/spasimirkirov/ttpal",
+        }
+    }
 }
 
 impl Panel {
@@ -258,6 +278,11 @@ impl Panel {
             }
             Command::DismissNotice => controller.set_notice(None),
             Command::Rescan => controller.rescan(),
+            Command::OpenLink { link } => {
+                if !shell::open_url(link.address()) {
+                    return Err(format!("Cannot open {}", link.address()));
+                }
+            }
         }
         Ok(())
     }
@@ -407,6 +432,8 @@ mod tests {
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,
             r#"{"cmd":"rescan"}"#,
+            r#"{"cmd":"open_link","link":"donate"}"#,
+            r#"{"cmd":"open_link","link":"source"}"#,
         ] {
             serde_json::from_str::<Command>(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         }

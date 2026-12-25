@@ -8,8 +8,9 @@ use windows_sys::Win32::Foundation::{
 use windows_sys::Win32::System::Threading::{
     CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, MB_ICONERROR, MessageBoxW,
+    ASFW_ANY, AllowSetForegroundWindow, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL,
 };
 
 pub const BACKGROUND_ARG: &str = "--background";
@@ -19,6 +20,25 @@ pub const QUIT_ARG: &str = "--quit";
 /// Exists while TTPal runs. The installer looks for this name too.
 const OPEN_EVENT: &str = "Local\\TTPal.Open";
 const EXIT_EVENT: &str = "Local\\TTPal.Exit";
+
+/// Opens an address in the default browser; `false` if that fails.
+pub fn open_url(url: &str) -> bool {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, url) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values up to 32 are error codes.
+    result as usize > 32
+}
 
 pub fn error_box(text: &str) {
     let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();

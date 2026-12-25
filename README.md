@@ -22,7 +22,8 @@ fraction of that:
 | Processor, one core | 11% | about 18% |
 
 The two programs played different animations, so treat this as an indication.
-Without sensor values TTPal needs less: see
+The TTPal window needs a few hundred MB
+more, but only while it is open. Without sensor values TTPal needs less: see
 [the measurements](docs/benchmarks/initial-hardware-results.md).
 
 ## Features
@@ -139,6 +140,12 @@ Issues and pull requests are welcome. Reports about other Thermaltake displays a
 especially useful; include the USB ID. Please do not send unknown commands to a
 display to see what happens: some of them write to its flash memory. The known
 protocol is described in [the research notes](docs/research/thermaltake-lcd-protocol.md).
+
+## Support
+
+TTPal is completely free and open source. If it saved you from frustrating
+manufacturer software, consider [buying me a coffee](https://ko-fi.com/skirov).
+Your support helps keep development going.
 
 ## License
 

@@ -99,6 +99,16 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 - Checked by hand: answering No and Yes, closing a version without `--quit`,
   updating, ticking and clearing the box, removal. Not signed.
 
+## Audit before 0.1.0-alpha.3
+
+- `cargo audit`: no known vulnerabilities. One notice: `ttf-parser`, used by
+  `ab_glyph`, is no longer maintained. It only reads the Segoe UI font of Windows.
+- Fixed: an unreadable settings file is kept instead of being overwritten, a crash
+  while playing is reported in the window, an unplugged display no longer fills the
+  log, and a failed update of the window cannot swallow the next command.
+- Releases are built without write access to the repository, and actions are pinned
+  to exact versions.
+
 ## Next
 
 - Milestone 5: local API for other programs, for example live rendering.

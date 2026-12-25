@@ -50,7 +50,7 @@ const currentDevice = () => state?.devices.find((d) => `device:${d.id}` === page
 /** Commands run one after another, because the order matters. */
 let commands = Promise.resolve();
 const send = (cmd, data = {}) => {
-  commands = commands.then(() => invoke("command", { command: { cmd, ...data } })).catch((e) => showError(String(e))).then(load);
+  commands = commands.then(() => invoke("command", { command: { cmd, ...data } })).catch((e) => showError(String(e))).then(load).catch(console.error);
 };
 const load = async () => update(await invoke("state"));
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -739,8 +739,11 @@ function aboutPage() {
   return h("div", { style: "max-width:640px" }, h("h1", {}, "TTPal"),
     h("p", { class: "muted" }, `Version ${state.version}`),
     h("p", {}, "A lightweight, open-source LCD controller for Thermaltake devices."),
-    // Links are added once the project owner has provided them.
-    h("p", { class: "muted" }, "GitHub repository: not published yet. Ko-fi: not set up yet."),
+    h("div", { class: "card" }, h("h2", {}, "Support"),
+      h("p", {}, "TTPal is completely free and open source. If it saved you from frustrating manufacturer software, consider buying me a coffee."),
+      h("div", { class: "row" },
+        h("button", { class: "primary", title: "https://ko-fi.com/skirov", onclick: () => send("open_link", { link: "donate" }) }, "Buy me a coffee"),
+        h("button", { title: "https://github.com/spasimirkirov/ttpal", onclick: () => send("open_link", { link: "source" }) }, "Source code"))),
     h("div", { class: "card" }, h("h2", {}, "License"), "MIT License. See LICENSE and THIRD_PARTY_NOTICES.md for details."),
     h("div", { class: "card" }, h("h2", {}, "Disclaimer"),
       "TTPal is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product names belong to their respective owners."));
