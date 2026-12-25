@@ -18,6 +18,8 @@ Thanks to their authors for documenting the protocol.
 | image | 0.25.10 | MIT OR Apache-2.0 |
 | jpeg-encoder | 0.7.1 | (MIT OR Apache-2.0) AND IJG |
 | log | 0.4.35 | MIT OR Apache-2.0 |
+| minisign-verify | 0.3.2 | MIT |
+| semver | 1.0.28 | MIT OR Apache-2.0 |
 | serde | 1.0.230 | MIT OR Apache-2.0 |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 |
 | tauri | 2.13.1 | Apache-2.0 OR MIT |
@@ -27,6 +29,16 @@ Thanks to their authors for documenting the protocol.
 
 Every release contains `THIRD_PARTY_LICENSES.txt` with the full license texts of all
 packages. `scripts/third_party_licenses.py` creates it.
+
+## CPU temperature installer
+
+- [PawnIO](https://pawnio.eu) 2.2.0 by namazso: the official, unmodified installer, which
+  may be redistributed.
+- `AMDFamily17.bin` and `IntelMSR.bin` from
+  [PawnIO.Modules 0.2.12](https://github.com/namazso/PawnIO.Modules/releases/tag/0.2.12),
+  unmodified, under the GNU LGPL 2.1. The text is in `third_party/pawnio/COPYING`.
+
+## Included in Tauri
 
 Tauri also brings in a few packages under the Mozilla Public License 2.0, such as
 `cssparser` and `selectors`. They are used unmodified; their source code is

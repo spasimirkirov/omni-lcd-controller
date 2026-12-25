@@ -126,15 +126,43 @@ git push origin v0.1.0
 ```
 
 GitHub Actions then tests and builds that version, and publishes a release with
-the installer, the ZIP file and their checksums. `scripts/package.sh` creates the
+the installers, the ZIP file and their checksums. It signs the installer for the update
+function with the secret `UPDATE_SIGNING_KEY`; see `scripts/sign.mjs`. `scripts/package.sh` creates the
 same files on your computer; it needs Git Bash, Python and
 [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
+## CPU temperature
+
+Install `omni-lcd-cpu-temperature-…-setup.exe` from the same release. It needs
+administrator rights and adds two things:
+
+- [PawnIO](https://pawnio.eu), the signed driver that Libre Hardware Monitor and Fan
+  Control use as well. It replaced WinRing0, which Microsoft Defender reports as
+  vulnerable.
+- A small service that reads the temperature once per second and publishes only that
+  number. It accepts no commands. Omni LCD itself keeps running without administrator
+  rights.
+
+It supports AMD Ryzen and Intel Core processors.
+
+**Games:** FACEIT Anti-Cheat
+[blocks PawnIO](https://support.faceit.com/hc/en-us/articles/360014237259--Forbidden-driver-error-message-and-blocked-drivers),
+and Battlefield 6 was reported to close while a program reads through it. Other
+anti-cheat programs, such as Riot Vanguard, are not tested. If a game objects, remove
+*Omni LCD CPU temperature* and *PawnIO* in the Windows settings under Installed apps.
+
+## Updates
+
+Omni LCD asks GitHub once a day whether there is a newer version, and shows
+**Update now**. The button downloads the installer, checks its signature, installs it,
+and starts the program again. Your settings stay. Nothing is installed without the
+button, and you can turn the daily check off in the settings. The portable version and
+*Omni LCD CPU temperature* are updated by hand.
+
 ## Limitations
 
-- CPU temperature needs a kernel driver on Windows, which Omni LCD does not install. It
-  is available while AIDA64 runs with *Preferences, Hardware Monitoring, External
-  Applications, Enable shared memory* turned on.
+- CPU temperature needs a kernel driver on Windows, so it is a separate, optional
+  download; see [CPU temperature](#cpu-temperature).
 - Graphics card readings need an NVIDIA card; only the first one is read.
 - Omni LCD does not control pumps, fans or RGB lighting.
 - Long or very detailed animations that do not fit in the cache use more processor

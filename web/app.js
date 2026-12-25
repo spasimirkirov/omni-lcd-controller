@@ -182,11 +182,28 @@ function showError(message) {
   banners();
 }
 
+/** What the update function is doing, and the button that fits. */
+function updateState() {
+  const { phase, available, checked, error } = state.update;
+  const percent = phase.downloading;
+  if (percent !== undefined) return { text: `Downloading version ${available}: ${percent}%` };
+  if (phase === "installing") return { text: "Installing. Omni LCD closes and starts again by itself." };
+  const install = available && ["Update now", () => send("install_update")];
+  if (error) return { text: error, action: install || ["Try again", () => send("check_update")], error };
+  if (available) return { text: `Version ${available} is available.`, action: install };
+  if (phase === "checking") return { text: "Looking for a new version…" };
+  return { text: checked ? "You have the newest version." : "", action: ["Check for updates", () => send("check_update")] };
+}
+
 let bannerKey = "";
 function banners() {
   const list = [];
   if (state?.vendor_running) {
     list.push(["warn", "TT RGB PLUS is running and controls the same displays. Close it to continue; Omni LCD connects by itself."]);
+  }
+  if (state?.update.available) {
+    const { text, action, error } = updateState();
+    list.push([error ? "" : "update", text, ...(action ? [action[1], action[0]] : [])]);
   }
   if (state?.notice) list.push(["", state.notice, () => send("dismiss_notice")]);
   for (const error of errors) {
@@ -195,8 +212,8 @@ function banners() {
   const key = JSON.stringify(list);
   if (key === bannerKey) return;
   bannerKey = key;
-  $("banners").replaceChildren(...list.map(([kind, text, dismiss]) =>
-    h("div", { class: `banner ${kind}` }, text, dismiss && h("button", { onclick: dismiss }, "Dismiss"))));
+  $("banners").replaceChildren(...list.map(([kind, text, act, label = "Dismiss"]) =>
+    h("div", { class: `banner ${kind}` }, text, act && h("button", { class: kind === "update" ? "primary" : "", onclick: act }, label))));
 }
 
 // ---- Display page ----
@@ -392,8 +409,8 @@ function devicePage(id) {
   });
   const source = h("p", { class: "hint" });
   syncs.push(() => {
-    source.textContent = state.cpu_temperature ? "CPU temperature comes from AIDA64."
-      : "Windows gives the CPU temperature to kernel drivers only, and Omni LCD does not install one. If you have AIDA64, keep it running and turn on File, Preferences, Hardware Monitoring, External Applications, Enable shared memory. Omni LCD then shows it by itself.";
+    source.hidden = state.cpu_temperature;
+    source.textContent = "To show the CPU temperature, install \"Omni LCD CPU temperature\" from the download page. It adds the signed PawnIO driver, which some games with anti-cheat programs do not accept.";
   });
   const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0;grid-template-columns:180px 1fr" },
     h("span", {}, "Look"), h("div", {}, segments([["number", "Number"], ["bar", "Number and bar"], ["ring", "Dial"]], (p) => p.overlay.style, (p, _, v) => { p.overlay.style = v; })),
@@ -838,7 +855,9 @@ function settingsPage() {
   return h("div", { style: "max-width:640px" }, h("h1", { style: "margin-bottom:16px" }, "Settings"),
     h("div", { class: "card" }, h("h2", {}, "Start"),
       check("Launch with Windows (stays next to the clock)", () => state.autostart, (v) => send("autostart", { enabled: v })),
-      check("Open this window when Omni LCD is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v))),
+      check("Open this window when Omni LCD is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v)),
+      check("Look for new versions once a day", () => state.settings.check_updates, (v) => change("check_updates", v)),
+      h("p", { class: "hint" }, "Omni LCD asks GitHub for the list of versions. Nothing is installed until you press Update now.")),
     h("div", { class: "card" }, h("h2", {}, "Displays"),
       check("Reconnect displays automatically", () => state.settings.auto_reconnect, (v) => change("auto_reconnect", v)),
       h("div", { class: "grid", style: "grid-template-columns:220px 1fr" },
@@ -917,8 +936,18 @@ function diagnosticsPage() {
 }
 
 function aboutPage() {
+  const news = h("span", { class: "muted" });
+  const button = h("button", {});
+  refresh = () => {
+    const { text, action } = updateState();
+    news.textContent = text;
+    button.hidden = !action;
+    if (action) [button.textContent, button.onclick] = action;
+  };
   return h("div", { style: "max-width:640px" }, h("h1", {}, "Omni LCD Controller"),
     h("p", { class: "muted" }, `Version ${state.version}`),
+    h("div", { class: "row" }, button, news,
+      h("button", { onclick: () => send("open_link", { link: "releases" }) }, "All versions")),
     h("p", {}, "A lightweight, open-source controller for the small LCD screens of PC coolers and cases."),
     h("div", { class: "card" }, h("h2", {}, "Support"),
       h("p", {}, "Omni LCD is completely free and open source. If it saved you from frustrating manufacturer software, consider buying me a coffee."),

@@ -1,5 +1,6 @@
 pub mod api;
 pub mod autostart;
+pub mod http;
 pub mod icon;
 pub mod library;
 pub mod logging;
@@ -9,4 +10,5 @@ pub mod report;
 pub mod request;
 pub mod shell;
 pub mod tray;
+pub mod update;
 pub mod window;

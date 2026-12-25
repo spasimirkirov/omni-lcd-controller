@@ -110,6 +110,7 @@ label.check { display: flex; gap: 8px; align-items: center; margin: 6px 0; }
 body.dropping main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 .banner { display: flex; justify-content: space-between; gap: 12px; align-items: center; background: var(--card); border: 1px solid var(--bad); border-radius: 8px; padding: 10px 14px; margin-bottom: 14px; }
 .banner.warn { border-color: var(--warn); }
+.banner.update { border-color: var(--accent); }
 pre { background: var(--side); padding: 14px; border-radius: 8px; overflow: auto; font: 12px/1.5 Consolas, monospace; }
 @media (max-width: 960px) { .columns { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { body { grid-template-columns: 1fr; } #sidebar { position: static; height: auto; } }

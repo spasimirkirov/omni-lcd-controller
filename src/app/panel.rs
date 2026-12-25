@@ -20,6 +20,7 @@ use tauri::ipc::{InvokeBody, Request, Response};
 use super::api::{self, Server};
 use super::library::{self, Library};
 use super::preview::Preview;
+use super::update::Updater;
 use super::{autostart, report, request, shell};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
@@ -29,6 +30,7 @@ pub struct Panel {
     library: Library,
     session: Mutex<Session>,
     server: Mutex<Option<Server>>,
+    updater: Updater,
 }
 
 /// What the open window shows.
@@ -49,7 +51,12 @@ impl Panel {
             library,
             session: Mutex::default(),
             server: Mutex::default(),
+            updater: Updater::default(),
         }
+    }
+
+    pub fn updater(&self) -> &Updater {
+        &self.updater
     }
 
     /// Starts or stops the API for other programs, as the settings say.
@@ -281,6 +288,8 @@ pub enum Command {
         name: String,
     },
     DismissNotice,
+    CheckUpdate,
+    InstallUpdate,
     Rescan,
     OpenLink {
         link: Link,
@@ -301,6 +310,7 @@ pub enum Link {
     Donate,
     Source,
     Guide,
+    Releases,
 }
 
 impl Link {
@@ -308,6 +318,7 @@ impl Link {
         match self {
             Self::Donate => "https://ko-fi.com/skirov",
             Self::Source => "https://github.com/spasimirkirov/omni-lcd-controller",
+            Self::Releases => "https://github.com/spasimirkirov/omni-lcd-controller/releases",
             Self::Guide => {
                 "https://github.com/spasimirkirov/omni-lcd-controller/blob/main/docs/ADD_A_DISPLAY.md"
             }
@@ -363,6 +374,12 @@ impl Panel {
                     .map_err(|e| format!("Cannot delete the file: {e}"))?;
             }
             Command::DismissNotice => controller.set_notice(None),
+            Command::CheckUpdate => self.updater.check_now(),
+            Command::InstallUpdate => {
+                // The installer closes the program.
+                controller.save_changes();
+                self.updater.install()?;
+            }
             Command::Rescan => controller.rescan(),
             Command::Api { enabled, port } => {
                 if port < 1024 {
@@ -447,7 +464,7 @@ impl Panel {
         });
         json!({
             "sensors": sensors,
-            "cpu_temperature": omni_lcd::sensors::aida64::available(),
+            "cpu_temperature": omni_lcd::cpu_service::cpu_temperature().is_some(),
             "api": {
                 "enabled": api.enabled,
                 "port": api.port,
@@ -455,6 +472,7 @@ impl Panel {
                 "apps": apps.collect::<Vec<_>>(),
             },
             "version": env!("CARGO_PKG_VERSION"),
+            "update": self.updater.status(),
             "vendor_running": controller.vendor_running(),
             "notice": controller.notice(),
             "preview_error": preview_error,
@@ -584,6 +602,9 @@ mod tests {
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,
             r#"{"cmd":"rescan"}"#,
+            r#"{"cmd":"check_update"}"#,
+            r#"{"cmd":"install_update"}"#,
+            r#"{"cmd":"open_link","link":"releases"}"#,
             r#"{"cmd":"api","enabled":true,"port":47632}"#,
             r#"{"cmd":"remove_app","id":"a"}"#,
             r#"{"cmd":"open_link","link":"donate"}"#,

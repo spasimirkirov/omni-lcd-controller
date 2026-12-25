@@ -27,6 +27,8 @@ pub struct Settings {
     /// Limit for encoded frames, per display.
     pub cache_mb: u32,
     pub log_level: log::LevelFilter,
+    /// Ask GitHub once a day whether there is a newer version.
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +39,7 @@ impl Default for Settings {
             default_fps: 30,
             cache_mb: 16,
             log_level: log::LevelFilter::Info,
+            check_updates: true,
         }
     }
 }

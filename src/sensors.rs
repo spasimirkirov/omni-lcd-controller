@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::cpu_service;
+
 const INTERVAL: Duration = Duration::from_secs(1);
 /// Readings nobody asked for during this time are no longer taken.
 const IDLE: Duration = Duration::from_secs(3);
@@ -25,7 +27,7 @@ pub enum Sensor {
     GpuMemory,
     GpuPower,
     MemoryUsed,
-    /// Only while AIDA64 runs and shares its values.
+    /// Only with the optional service, see `cpu_service`.
     CpuTemperature,
 }
 
@@ -184,7 +186,7 @@ fn poll(shared: &Shared) {
         if wants_memory && let Some((gigabytes, _)) = windows::memory() {
             readings.push((MemoryUsed, gigabytes));
         }
-        if wants_temperature && let Some(celsius) = aida64::cpu_temperature() {
+        if wants_temperature && let Some(celsius) = cpu_service::cpu_temperature() {
             readings.push((CpuTemperature, celsius));
         }
         if wants_gpu {
@@ -255,143 +257,6 @@ mod windows {
         let gigabytes = |bytes: u64| bytes as f32 / (1u64 << 30) as f32;
         let used = status.ullTotalPhys - status.ullAvailPhys;
         Some((gigabytes(used), gigabytes(status.ullTotalPhys)))
-    }
-}
-
-/// Reading the CPU temperature needs a kernel driver, which Omni LCD does not have.
-/// AIDA64 has one and can share its values with other programs, as described under
-/// "External Applications" in its manual: XML text in shared memory.
-pub mod aida64 {
-    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::Memory::{
-        FILE_MAP_READ, MEMORY_BASIC_INFORMATION, MapViewOfFile, OpenFileMappingW, UnmapViewOfFile,
-        VirtualQuery,
-    };
-
-    const NAME: &str = "AIDA64_SensorValues";
-    /// Package, diode, then the sensor of the mainboard.
-    const IDS: [&str; 3] = ["TCPUPKG", "TCPUDIO", "TCPU"];
-    const MAX_BYTES: usize = 1 << 20;
-
-    pub fn available() -> bool {
-        Mapping::open(NAME).is_some()
-    }
-
-    pub fn cpu_temperature() -> Option<f32> {
-        temperature(&Mapping::open(NAME)?.text()?)
-    }
-
-    fn temperature(xml: &str) -> Option<f32> {
-        let read = |id: &str| {
-            let (_, rest) = xml.split_once(&format!("<id>{id}</id>"))?;
-            let (own, _) = rest.split_once("</value>")?;
-            let (between, value) = own.rsplit_once("<value>")?;
-            // Do not take the value of a later sensor.
-            let value = (!between.contains("<id>")).then(|| value.trim().replace(',', "."))?;
-            let value = value.parse::<f32>().ok()?;
-            (1.0..=150.0).contains(&value).then_some(value)
-        };
-        IDS.into_iter().find_map(read)
-    }
-
-    struct Mapping(HANDLE);
-
-    impl Mapping {
-        fn open(name: &str) -> Option<Self> {
-            let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-            // SAFETY: the name is NUL-terminated.
-            let handle = unsafe { OpenFileMappingW(FILE_MAP_READ, 0, name.as_ptr()) };
-            (!handle.is_null()).then_some(Self(handle))
-        }
-
-        fn text(&self) -> Option<String> {
-            let mut bytes = Vec::new();
-            // SAFETY: the view is only read, within the size Windows reports, and
-            // copied before it is closed. The other program may write meanwhile; a
-            // torn text is harmless, because every value is checked.
-            unsafe {
-                let view = MapViewOfFile(self.0, FILE_MAP_READ, 0, 0, 0);
-                if view.Value.is_null() {
-                    return None;
-                }
-                let mut info = MEMORY_BASIC_INFORMATION::default();
-                let size = size_of::<MEMORY_BASIC_INFORMATION>();
-                if VirtualQuery(view.Value, &mut info, size) != 0 {
-                    let start = view.Value.cast::<u8>();
-                    let length = info.RegionSize.min(MAX_BYTES);
-                    bytes.extend((0..length).map(|i| start.add(i).read_volatile()));
-                }
-                UnmapViewOfFile(view);
-            }
-            // Some versions write two bytes per character. The parts that matter
-            // are plain ASCII in both cases.
-            let step = if bytes.get(1) == Some(&0) { 2 } else { 1 };
-            let text = bytes.into_iter().step_by(step).take_while(|b| *b != 0);
-            Some(String::from_utf8_lossy(&text.collect::<Vec<_>>()).into_owned())
-        }
-    }
-
-    impl Drop for Mapping {
-        fn drop(&mut self) {
-            // SAFETY: opened by `open` and closed once.
-            unsafe { CloseHandle(self.0) };
-        }
-    }
-
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-        use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-        use windows_sys::Win32::System::Memory::{
-            CreateFileMappingW, FILE_MAP_WRITE, PAGE_READWRITE,
-        };
-
-        const XML: &str = "<sys><id>SCPUUTI</id><label>CPU</label><value>7</value></sys>\
-            <temp><id>TCPU</id><label>CPU</label><value>41</value></temp>\
-            <temp><id>TCPUDIO</id><label>CPU Diode</label><value>52,5</value></temp>";
-
-        #[test]
-        fn the_best_sensor_is_used() {
-            assert_eq!(temperature(XML), Some(52.5));
-            assert_eq!(temperature(&XML.replace("TCPUDIO", "TGPU1")), Some(41.0));
-            assert_eq!(temperature("<temp><id>TCPU</id><label>"), None);
-            assert_eq!(
-                temperature("<id>TCPU</id><id>TMOBO</id><value>30</value>"),
-                None
-            );
-            assert_eq!(temperature(""), None);
-        }
-
-        #[test]
-        fn shared_memory_is_read() {
-            assert!(Mapping::open("OmniLCD-test-missing").is_none());
-            for wide in [false, true] {
-                let name = format!("OmniLCD-test-{}-{wide}", std::process::id());
-                let bytes: Vec<u8> = match wide {
-                    true => XML.encode_utf16().flat_map(u16::to_le_bytes).collect(),
-                    false => XML.into(),
-                };
-                let wide_name: Vec<u16> = name.encode_utf16().chain([0]).collect();
-                // SAFETY: the new memory is larger than the text and starts empty.
-                let created = unsafe {
-                    let handle = CreateFileMappingW(
-                        INVALID_HANDLE_VALUE,
-                        std::ptr::null(),
-                        PAGE_READWRITE,
-                        0,
-                        8192,
-                        wide_name.as_ptr(),
-                    );
-                    let view = MapViewOfFile(handle, FILE_MAP_WRITE, 0, 0, 0);
-                    let target = view.Value.cast::<u8>();
-                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
-                    UnmapViewOfFile(view);
-                    Mapping(handle)
-                };
-                assert_eq!(Mapping::open(&name).unwrap().text().unwrap(), XML);
-                drop(created);
-            }
-        }
     }
 }
 

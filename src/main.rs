@@ -87,6 +87,7 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
                 log::error!("{e}");
                 for_tray.set_notice(Some(e));
             }
+            handle.state::<Panel>().updater().start(for_tray.clone());
             tray::create(handle, for_tray)?;
             if settings.open_panel && !background {
                 window::open(handle, None);

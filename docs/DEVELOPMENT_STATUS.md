@@ -98,8 +98,13 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 - Changes go to the display at once, without restarting the animation unless the
   picture itself changes, and are saved shortly after the last one. Checked on both
   LCDs, with undo. The preview for a display that is not connected is not tested.
-- CPU temperature needs a kernel driver. Omni LCD reads it from the shared memory of
-  AIDA64 instead; checked on both LCDs with AIDA64 Extreme 8.20 (trial). The AMD
+- CPU temperature needs a kernel driver. The optional service `omni-lcd-sensor` reads it
+  through PawnIO and publishes one number in shared memory that others can only read;
+  it takes no input. It has its own installer, so the program needs no administrator
+  rights. Tested on a Ryzen 7 9800X3D: 52 to 59 °C idle, 75 °C under load. Not tested:
+  Intel, a restart of the computer, games with anti-cheat programs.
+- Without the service the value is N/A. Reading it from AIDA64 was removed at the
+  owner's request, because that program had to run all the time. The AMD
   Ryzen Master SDK is no option: it needs a signed agreement and administrator rights.
 - The values can be transparent, or acrylic: the picture shows through the letters,
   blurred and tinted. Sections can have a background color with transparency.
@@ -151,6 +156,15 @@ connections are not limited. Long streams are not tested.
   log, and a failed update of the window cannot swallow the next command.
 - Releases are built without write access to the repository, and actions are pinned
   to exact versions.
+
+## Updates: built
+
+- `src/app/update.rs` reads the list of versions from GitHub with WinHTTP and offers
+  newer ones. The installer must have a valid Ed25519 signature (minisign format) with
+  its own file name, so an older or foreign file is refused.
+- The private key is a secret of the repository, used only by the job that publishes;
+  the owner has a copy outside the repository. Without it, installed programs cannot
+  be updated any more.
 
 ## Next
 

@@ -3,6 +3,7 @@
 pub mod benchmark;
 pub mod config;
 pub mod controller;
+pub mod cpu_service;
 pub mod devices;
 pub mod encoder;
 pub mod leases;

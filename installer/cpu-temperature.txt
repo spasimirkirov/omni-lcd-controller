@@ -1,0 +1,12 @@
+Windows gives the processor temperature to drivers only. This installs:
+
+1. PawnIO, a signed driver used by Libre Hardware Monitor, Fan Control and others. An installed PawnIO is kept if it is recent enough.
+2. A small service that reads the temperature once per second and shows it to Omni LCD. It accepts no commands and does not use the network.
+
+Before you continue:
+
+- FACEIT Anti-Cheat blocks PawnIO. Its games may not start while PawnIO is installed.
+- Battlefield 6 (EA Javelin) was reported to close while a program reads through PawnIO.
+- Other games with a strict anti-cheat program may object too. This is not tested.
+
+You can remove both at any time in the Windows settings under Installed apps: "Omni LCD CPU temperature" and "PawnIO".

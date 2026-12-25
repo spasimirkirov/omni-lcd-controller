@@ -1,6 +1,6 @@
 [package]
 name = "omni-lcd"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 edition = "2024"
 license = "MIT"
 description = "A lightweight, open-source controller for the small LCD screens of PC coolers and cases"
@@ -18,6 +18,10 @@ path = "src/main.rs"
 name = "omni-lcd-cli"
 path = "src/bin/omni-lcd-cli.rs"
 
+[[bin]]
+name = "omni-lcd-sensor"
+path = "src/bin/omni-lcd-sensor/main.rs"
+
 [dependencies]
 ab_glyph = "0.2.33"
 anyhow = "1.0.105"
@@ -29,6 +33,8 @@ hidapi = "2.6.7"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 jpeg-encoder = "0.7.1"
 log = { version = "0.4", features = ["serde", "std"] }
+minisign-verify = "0.3.2"
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
@@ -36,7 +42,7 @@ tauri = { version = "2", features = ["tray-icon", "custom-protocol"] }
 thiserror = "2.0.24"
 tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
 windows-registry = "0.101"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Networking_WinHttp", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Services", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_SystemInformation"] }
 
 [dev-dependencies]
 gif = "0.14"

@@ -156,6 +156,23 @@ begin
       Log('TTPal could not be removed.');
 end;
 
+{ After an update from inside the program, also when the installation failed. }
+procedure DeinitializeSetup;
+var
+  Program_: String;
+  Code: Integer;
+begin
+  if (ExpandConstant('{param:RELAUNCH|0}') <> '1') or IsRunning then
+    exit;
+  Program_ := ExpandConstant('{autopf}\Omni LCD Controller\omni-lcd.exe');
+  try
+    Program_ := ExpandConstant('{app}\omni-lcd.exe');
+  except
+    { Ended before the folder was known. }
+  end;
+  Exec(Program_, '', '', SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 function InitializeUninstall: Boolean;
 begin
   Result := True;

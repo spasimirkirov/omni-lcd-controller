@@ -1947,6 +1947,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d5848f5a9e8117cf94f2f90faac24a87ff81600ff8628c1e3deaab572e76bfa1"
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "miniz_oxide"
 version = "0.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2293,7 +2299,7 @@ dependencies = [
 
 [[package]]
 name = "omni-lcd"
-version = "0.1.0-alpha.5"
+version = "0.1.0-alpha.6"
 dependencies = [
  "ab_glyph",
  "anyhow",
@@ -2306,6 +2312,8 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "log",
+ "minisign-verify",
+ "semver",
  "serde",
  "serde_json",
  "sha2",

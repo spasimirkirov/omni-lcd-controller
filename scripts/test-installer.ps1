@@ -54,6 +54,9 @@ Install $New
 Check 'an update closes the program' (-not (Get-Process omni-lcd -ErrorAction Ignore))
 Check 'an update keeps automatic start' ((Get-Autostart) -contains $name)
 
+Install $New '/RELAUNCH=1'
+Wait-For 'the update function starts the program again' { Get-Process omni-lcd -ErrorAction Ignore }
+
 Install "$programs\$name\unins000.exe"
 Wait-For 'the program is removed' { -not (Test-Path $program) }
 Check 'automatic start is removed' ((Get-Autostart) -notcontains $name)
