@@ -107,7 +107,15 @@ pub enum Backing {
     #[default]
     Clear,
     Color,
-    /// The picture, blurred, under the color.
+}
+
+/// What the values are made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Material {
+    #[default]
+    Solid,
+    /// Tinted, frosted glass: the picture shows through the letters, blurred.
     Acrylic,
 }
 
@@ -135,6 +143,9 @@ pub struct Overlay {
     pub style: Style,
     /// Percent of the largest size at which everything fits.
     pub size: u8,
+    pub material: Material,
+    /// Percent: 100 hides the picture behind the values.
+    pub opacity: u8,
     pub backing: Backing,
     pub backing_color: [u8; 3],
     /// Percent: 0 shows the picture, 100 only the color.
@@ -148,6 +159,8 @@ impl Default for Overlay {
             layout: Layout::Off,
             style: Style::Number,
             size: 85,
+            material: Material::Solid,
+            opacity: 100,
             backing: Backing::Clear,
             backing_color: [0; 3],
             backing_opacity: 40,
@@ -222,7 +235,7 @@ pub struct Layer {
     /// Turned like the frames for the hardware.
     pixels: Option<RgbaImage>,
     /// Where the picture is blurred, turned the same way.
-    acrylic: Option<GrayImage>,
+    glass: Option<GrayImage>,
     version: u64,
 }
 
@@ -261,14 +274,8 @@ impl Layer {
         if same && orientation == self.orientation && self.pixels.is_some() {
             return;
         }
-        let mut pixels = RgbaImage::new(size.0, size.1);
-        draw(&mut pixels, shape, &self.overlay, &readings);
-        self.acrylic = (self.overlay.backing == Backing::Acrylic).then(|| {
-            let mask = GrayImage::from_fn(size.0, size.1, |x, y| {
-                Luma([(backed(&self.overlay, size, x, y) * 255.0) as u8])
-            });
-            turn(mask, orientation)
-        });
+        let (pixels, glass) = draw(size, shape, &self.overlay, &readings);
+        self.glass = glass.map(|mask| turn(mask, orientation));
         self.pixels = Some(turn(pixels, orientation));
         (self.readings, self.size, self.orientation) = (readings, size, orientation);
         self.version += 1;
@@ -281,7 +288,7 @@ impl Layer {
         if pixels.dimensions() != picture.dimensions() {
             return;
         }
-        if let Some(mask) = &self.acrylic {
+        if let Some(mask) = &self.glass {
             blur(picture, mask);
         }
         let layer = pixels.as_raw().as_chunks::<4>().0;
@@ -487,11 +494,25 @@ impl Mask {
         Self { values, ..*self }
     }
 
-    fn paint(&self, canvas: &mut RgbaImage, left: i32, top: i32, color: [u8; 3], opacity: f32) {
-        for (index, value) in self.values.iter().enumerate() {
-            let (x, y) = (index as i32 % self.width, index as i32 / self.width);
-            put(canvas, left + x, top + y, color, value * opacity);
+    /// The outer edge of the letters, `radius` pixels wide.
+    fn rim(&self, radius: f32) -> Self {
+        let outside = Self {
+            values: self.values.iter().map(|v| 1.0 - v).collect(),
+            ..*self
+        };
+        let mut rim = outside.grown(radius);
+        for (value, own) in rim.values.iter_mut().zip(&self.values) {
+            *value *= own;
         }
+        rim
+    }
+
+    /// Every value with its place on the display.
+    fn points(&self, left: i32, top: i32) -> impl Iterator<Item = (i32, i32, f32)> {
+        self.values.iter().enumerate().map(move |(index, value)| {
+            let (x, y) = (index as i32 % self.width, index as i32 / self.width);
+            (left + x, top + y, *value)
+        })
     }
 }
 
@@ -644,11 +665,135 @@ fn text_width(font: &FontVec, text: &str) -> f32 {
         .sum()
 }
 
-fn draw(canvas: &mut RgbaImage, shape: DisplayShape, overlay: &Overlay, readings: &[Reading]) {
+/// The values while they are drawn, without what is behind them.
+struct Ink {
+    pixels: RgbaImage,
+    /// Where the picture shows through as frosted glass; `None` for solid values.
+    glass: Option<GrayImage>,
+}
+
+impl Ink {
+    /// How much of the color covers the glass.
+    const TINT: f32 = 0.6;
+
+    fn new((width, height): (u32, u32), material: Material) -> Self {
+        Self {
+            pixels: RgbaImage::new(width, height),
+            glass: (material == Material::Acrylic).then(|| GrayImage::new(width, height)),
+        }
+    }
+
+    fn fill(&mut self, x: i32, y: i32, color: [u8; 3], coverage: f32) {
+        let Some(glass) = &mut self.glass else {
+            put(&mut self.pixels, x, y, color, coverage);
+            return;
+        };
+        // Frosted glass scatters light, so it is brighter than its color.
+        let bright = color.map(|c| c / 5 * 4 + 51);
+        put(&mut self.pixels, x, y, bright, coverage * Self::TINT);
+        if x >= 0
+            && y >= 0
+            && let Some(Luma([value])) = glass.get_pixel_mut_checked(x as u32, y as u32)
+        {
+            *value = (*value).max((coverage * 255.0) as u8);
+        }
+    }
+
+    /// Writes with a dark outline, so the text stays readable on any picture.
+    fn write(
+        &mut self,
+        font: &FontVec,
+        text: &str,
+        size: f32,
+        left: f32,
+        baseline: f32,
+        color: [u8; 3],
+    ) {
+        if text.is_empty() {
+            return;
+        }
+        let outline = (size / 18.0).max(1.0);
+        let mask = Mask::new(font, size, text, outline.ceil() as i32 + 1);
+        let left = left.round() as i32 - mask.margin;
+        let top = baseline.round() as i32 - mask.baseline;
+        let grown = mask.grown(outline);
+        if self.glass.is_none() {
+            for (x, y, value) in grown.points(left, top) {
+                put(&mut self.pixels, x, y, [0; 3], value * 0.85);
+            }
+            for (x, y, value) in mask.points(left, top) {
+                self.fill(x, y, color, value);
+            }
+            return;
+        }
+        // The outline must not darken the glass, so it stays outside the letters.
+        for ((x, y, value), own) in grown.points(left, top).zip(&mask.values) {
+            put(&mut self.pixels, x, y, [0; 3], value * (1.0 - own) * 0.5);
+        }
+        for (x, y, value) in mask.points(left, top) {
+            self.fill(x, y, color, value);
+        }
+        let light = color.map(|c| c / 2 + 128);
+        for (x, y, value) in mask.rim((size / 40.0).max(0.6)).points(left, top) {
+            put(&mut self.pixels, x, y, light, value * 0.6);
+        }
+    }
+
+    /// Paints a dark track and its filled part. `shape` returns the distances of a
+    /// point to both; negative means inside.
+    fn gauge(&mut self, color: [u8; 3], filled: bool, shape: impl Fn(f32, f32) -> (f32, f32)) {
+        for y in 0..self.pixels.height() as i32 {
+            for x in 0..self.pixels.width() as i32 {
+                let (track, fill) = shape(x as f32 + 0.5, y as f32 + 0.5);
+                let fill = if filled {
+                    (0.5 - fill).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                // Glass has no track behind it.
+                let behind = if self.glass.is_some() {
+                    1.0 - fill
+                } else {
+                    1.0
+                };
+                let (edge, inside) = ((1.5 - track).clamp(0.0, 1.0), (0.5 - track).clamp(0.0, 1.0));
+                put(&mut self.pixels, x, y, [0; 3], edge * 0.6 * behind);
+                put(&mut self.pixels, x, y, [255; 3], inside * 0.2 * behind);
+                if fill > 0.0 {
+                    self.fill(x, y, color, fill);
+                }
+            }
+        }
+    }
+
+    /// Puts the values over their background and returns where the picture is blurred.
+    fn finish(self, canvas: &mut RgbaImage, opacity: f32) -> Option<GrayImage> {
+        for (x, y, pixel) in self.pixels.enumerate_pixels() {
+            let [r, g, b, alpha] = pixel.0;
+            let cover = f32::from(alpha) / 255.0 * opacity;
+            put(canvas, x as i32, y as i32, [r, g, b], cover);
+        }
+        self.glass.map(|mut glass| {
+            for Luma([value]) in glass.pixels_mut() {
+                *value = (f32::from(*value) * opacity) as u8;
+            }
+            glass
+        })
+    }
+}
+
+/// Draws everything, and returns also where the picture is blurred.
+fn draw(
+    dimensions: (u32, u32),
+    shape: DisplayShape,
+    overlay: &Overlay,
+    readings: &[Reading],
+) -> (RgbaImage, Option<GrayImage>) {
+    let mut canvas = RgbaImage::new(dimensions.0, dimensions.1);
     let Some(font) = font() else {
-        return;
+        return (canvas, None);
     };
-    let (width, height) = (canvas.width() as f32, canvas.height() as f32);
+    let (width, height) = (dimensions.0 as f32, dimensions.1 as f32);
     let used: Vec<_> = overlay
         .used()
         .map(|(index, sensor, color)| {
@@ -684,21 +829,27 @@ fn draw(canvas: &mut RgbaImage, shape: DisplayShape, overlay: &Overlay, readings
         .min(largest);
 
     if overlay.backing == Backing::Clear {
-        divide(canvas, overlay.layout);
+        divide(&mut canvas, overlay.layout);
     } else {
-        let size = canvas.dimensions();
         let opacity = f32::from(overlay.backing_opacity.min(100)) / 100.0;
-        for y in 0..size.1 {
-            for x in 0..size.0 {
-                let cover = backed(overlay, size, x, y) * opacity;
-                put(canvas, x as i32, y as i32, overlay.backing_color, cover);
+        for y in 0..dimensions.1 {
+            for x in 0..dimensions.0 {
+                let cover = backed(overlay, dimensions, x, y) * opacity;
+                put(
+                    &mut canvas,
+                    x as i32,
+                    y as i32,
+                    overlay.backing_color,
+                    cover,
+                );
             }
         }
     }
+    let mut ink = Ink::new(dimensions, overlay.material);
     for (((area, sensor, color), block), reading) in used.iter().zip(&blocks).zip(readings) {
         if let Some(middle) = area.place(block, size) {
             draw_block(
-                canvas,
+                &mut ink,
                 font,
                 block,
                 size,
@@ -708,6 +859,8 @@ fn draw(canvas: &mut RgbaImage, shape: DisplayShape, overlay: &Overlay, readings
             );
         }
     }
+    let glass = ink.finish(&mut canvas, f32::from(overlay.opacity.min(100)) / 100.0);
+    (canvas, glass)
 }
 
 /// Measures all sections in one arrangement. They share one size, and also the size of
@@ -751,7 +904,7 @@ fn divide(canvas: &mut RgbaImage, layout: Layout) {
 }
 
 fn draw_block(
-    canvas: &mut RgbaImage,
+    ink: &mut Ink,
     font: &FontVec,
     block: &Block,
     size: f32,
@@ -781,21 +934,12 @@ fn draw_block(
     let left = if block.side {
         let label_width = text_width(font, label) * SIDE_LABEL * size;
         let left = x - (label_width + GAP * size + value) / 2.0;
-        write(
-            canvas,
-            font,
-            label,
-            SIDE_LABEL * size,
-            left,
-            baseline,
-            WHITE,
-        );
+        ink.write(font, label, SIDE_LABEL * size, left, baseline, WHITE);
         left + label_width + GAP * size
     } else {
         let label_width = text_width(font, label) * LABEL * size;
         let line = top + CAPITAL * LABEL * size;
-        write(
-            canvas,
+        ink.write(
             font,
             label,
             LABEL * size,
@@ -805,16 +949,8 @@ fn draw_block(
         );
         x - value / 2.0
     };
-    write(canvas, font, &reading.number, size, left, baseline, color);
-    write(
-        canvas,
-        font,
-        unit,
-        UNIT * size,
-        left + number,
-        baseline,
-        color,
-    );
+    ink.write(font, &reading.number, size, left, baseline, color);
+    ink.write(font, unit, UNIT * size, left + number, baseline, color);
 
     if block.bar {
         let half = BAR * size / 2.0;
@@ -825,7 +961,7 @@ fn draw_block(
             (px - px.clamp(from, to)).hypot(py - line) - half
         };
         let end = x - reach + 2.0 * reach * part;
-        gauge(canvas, color, part > 0.0, |px, py| {
+        ink.gauge(color, part > 0.0, |px, py| {
             (
                 distance(px, py, x - reach, x + reach),
                 distance(px, py, x - reach, end),
@@ -847,51 +983,10 @@ fn draw_block(
             let direct = (dx - radius * sin).hypot(dy + radius * cos);
             direct.min(near(-HALF)).min(near(to)) - thickness
         };
-        gauge(canvas, color, part > 0.0, |px, py| {
+        ink.gauge(color, part > 0.0, |px, py| {
             (arc(px, py, HALF), arc(px, py, HALF * (2.0 * part - 1.0)))
         });
     }
-}
-
-/// Paints a dark track and its filled part. `shape` returns the distances of a
-/// point to both; negative means inside.
-fn gauge(
-    canvas: &mut RgbaImage,
-    color: [u8; 3],
-    filled: bool,
-    shape: impl Fn(f32, f32) -> (f32, f32),
-) {
-    for y in 0..canvas.height() as i32 {
-        for x in 0..canvas.width() as i32 {
-            let (track, fill) = shape(x as f32 + 0.5, y as f32 + 0.5);
-            put(canvas, x, y, [0; 3], (1.5 - track).clamp(0.0, 1.0) * 0.6);
-            put(canvas, x, y, [255; 3], (0.5 - track).clamp(0.0, 1.0) * 0.2);
-            if filled {
-                put(canvas, x, y, color, (0.5 - fill).clamp(0.0, 1.0));
-            }
-        }
-    }
-}
-
-/// Writes with a dark outline, so the text stays readable on any picture.
-fn write(
-    canvas: &mut RgbaImage,
-    font: &FontVec,
-    text: &str,
-    size: f32,
-    left: f32,
-    baseline: f32,
-    color: [u8; 3],
-) {
-    if text.is_empty() {
-        return;
-    }
-    let outline = (size / 18.0).max(1.0);
-    let mask = Mask::new(font, size, text, outline.ceil() as i32 + 1);
-    let left = left.round() as i32 - mask.margin;
-    let top = baseline.round() as i32 - mask.baseline;
-    mask.grown(outline).paint(canvas, left, top, [0; 3], 0.85);
-    mask.paint(canvas, left, top, color, 1.0);
 }
 
 /// Puts a colour over a pixel that may itself be transparent.
@@ -981,8 +1076,7 @@ mod tests {
                         for (i, section) in one.sections.iter_mut().enumerate() {
                             section.sensor = section.sensor.filter(|_| i == index);
                         }
-                        let mut canvas = RgbaImage::new(width, height);
-                        draw(&mut canvas, shape, &one, &readings(&one));
+                        let (canvas, _) = draw((width, height), shape, &one, &readings(&one));
                         let color = one.sections[index].color;
                         let mut seen = 0;
                         for (x, y, p) in canvas.enumerate_pixels() {
@@ -1008,10 +1102,9 @@ mod tests {
     #[test]
     fn size_changes_the_text() {
         let count = |size| {
-            let mut canvas = RgbaImage::new(480, 480);
             let mut o = overlay(Layout::Whole, Style::Number);
             o.size = size;
-            draw(&mut canvas, DisplayShape::Circle, &o, &readings(&o));
+            let (canvas, _) = draw((480, 480), DisplayShape::Circle, &o, &readings(&o));
             canvas.pixels().filter(|p| p[3] > 200).count()
         };
         assert!(count(100) > 3 * count(50));
@@ -1047,8 +1140,6 @@ mod tests {
     #[test]
     fn backgrounds_cover_their_sections_only() {
         let sensors = Sensors::start().unwrap();
-        // Fine stripes, which turn grey when blurred.
-        let stripes = RgbImage::from_fn(480, 480, |x, _| Rgb([(x % 2 * 255) as u8; 3]));
         let show = |backing, opacity| {
             let mut layer = Layer::default();
             let mut o = overlay(Layout::Rows2, Style::Number);
@@ -1056,7 +1147,7 @@ mod tests {
             (o.backing, o.backing_color, o.backing_opacity) = (backing, [200, 0, 0], opacity);
             layer.set(o);
             layer.update(&sensors, (480, 480), DisplayShape::Circle, Rotation::R0);
-            let mut picture = stripes.clone();
+            let mut picture = RgbImage::from_pixel(480, 480, Rgb([255; 3]));
             layer.blend_onto(&mut picture);
             assert_eq!(picture.get_pixel(101, 100).0, [255; 3], "{backing:?}");
             picture.get_pixel(101, 460).0
@@ -1064,13 +1155,52 @@ mod tests {
         assert_eq!(show(Backing::Clear, 100), [255; 3]);
         assert_eq!(show(Backing::Color, 100), [200, 0, 0]);
         assert_eq!(show(Backing::Color, 0), [255; 3]);
-        assert!(
-            show(Backing::Acrylic, 0)
-                .iter()
-                .all(|v| (125..=130).contains(v))
-        );
-        let mixed = show(Backing::Acrylic, 50);
-        assert!((160..=167).contains(&mixed[0]) && (61..=66).contains(&mixed[1]));
+    }
+
+    /// Fine stripes, which turn grey when blurred.
+    fn stripes() -> RgbImage {
+        RgbImage::from_fn(480, 480, |x, _| Rgb([(x % 2 * 255) as u8; 3]))
+    }
+
+    fn on_stripes(material: Material, opacity: u8) -> RgbImage {
+        let mut o = overlay(Layout::Whole, Style::Bar);
+        (o.material, o.opacity) = (material, opacity);
+        o.sections[0].color = [255, 0, 0];
+        let (pixels, glass) = draw((480, 480), DisplayShape::Circle, &o, &readings(&o));
+        let mut picture = stripes();
+        let layer = Layer {
+            pixels: Some(pixels),
+            glass,
+            ..Layer::default()
+        };
+        layer.blend_onto(&mut picture);
+        picture
+    }
+
+    #[test]
+    fn acrylic_values_blur_only_what_is_behind_them() {
+        let picture = on_stripes(Material::Acrylic, 100);
+        let (mut glass, mut same) = (0, 0);
+        for (p, old) in picture.pixels().zip(stripes().pixels()) {
+            // The red tint over the grey of the blurred stripes.
+            glass += usize::from((198..=210).contains(&p[0]) && (76..=88).contains(&p[1]));
+            same += usize::from(p == old);
+        }
+        assert!(glass > 3000, "{glass}");
+        assert!(same > 480 * 480 / 2, "{same}");
+    }
+
+    #[test]
+    fn values_can_be_transparent() {
+        for material in [Material::Solid, Material::Acrylic] {
+            assert_eq!(on_stripes(material, 0), stripes(), "{material:?}");
+        }
+        let half = on_stripes(Material::Solid, 50);
+        // Red over the black and the white stripes, half of it.
+        for color in [[128, 0, 0], [255, 127, 127]] {
+            let close = |p: &&Rgb<u8>| p.0.iter().zip(color).all(|(a, b)| a.abs_diff(b) <= 1);
+            assert!(half.pixels().filter(close).count() > 1000, "{color:?}");
+        }
     }
 
     #[test]
@@ -1099,11 +1229,17 @@ mod tests {
                 for (i, layout) in LAYOUTS.into_iter().enumerate() {
                     let mut o = overlay(layout, style);
                     o.size = 85;
-                    let mut canvas = RgbaImage::new(width, height);
-                    draw(&mut canvas, shape, &o, &readings(&o));
-                    let mut picture = RgbImage::from_pixel(width, height, Rgb([70, 40, 90]));
+                    if i % 2 == 1 {
+                        o.material = Material::Acrylic;
+                    }
+                    let (canvas, glass) = draw((width, height), shape, &o, &readings(&o));
+                    let mut picture = RgbImage::from_fn(width, height, |x, y| {
+                        let check = (x / 24 + y / 24) % 2 == 0;
+                        Rgb(if check { [70, 40, 90] } else { [30, 150, 170] })
+                    });
                     Layer {
                         pixels: Some(canvas),
+                        glass,
                         ..Layer::default()
                     }
                     .blend_onto(&mut picture);

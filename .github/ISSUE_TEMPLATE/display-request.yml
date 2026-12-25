@@ -25,7 +25,7 @@ body:
     id: report
     attributes:
       label: Data entry
-      description: Output of `omni-lcd-cli.exe report --entry VID:PID`, completed as far as you can; leave null for unknown values. If the display is not a HID device, paste its lines from the second command in the guide.
+      description: Filled in by *Add a display* in the program. Otherwise the output of `omni-lcd-cli.exe report --entry VID:PID`, completed as far as you can; leave null for unknown values. If the display is not a HID device, paste its lines from the second command in the guide.
       render: json
     validations:
       required: true
@@ -48,11 +48,12 @@ body:
     attributes:
       label: Open-source projects or documents about this display
       description: Links, if you know any. Do not attach files of the official program or firmware.
-  - type: dropdown
+  # Not a dropdown, because the program cannot fill those in.
+  - type: input
     id: testing
     attributes:
       label: Can you test new versions on your display?
-      options: ["Yes", "No"]
+      placeholder: "Yes or no"
     validations:
       required: true
   - type: checkboxes

@@ -101,8 +101,8 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 - CPU temperature needs a kernel driver. Omni LCD reads it from the shared memory of
   AIDA64 instead; tested with simulated memory, not with AIDA64 itself yet. The AMD
   Ryzen Master SDK is no option: it needs a signed agreement and administrator rights.
-- Sections can have a background: a color or the blurred picture, with transparency.
-  Acrylic on the round LCD and color on the panel: 19.4% of one core, 58.7 MB (12 s).
+- The values can be transparent, or acrylic: the picture shows through the letters,
+  blurred and tinted. Sections can have a background color with transparency.
 - 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
   59.9 MB working set. With 4 dials and 4 bars instead of one text on each: 15.7% and
   60.8 MB (20 s). This is over the 50 MB target.

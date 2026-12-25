@@ -579,7 +579,7 @@ mod tests {
         for text in [
             r#"{"cmd":"watch","devices":["a"],"sensors":true}"#,
             r#"{"cmd":"save"}"#,
-            r#"{"cmd":"apply","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlay":{"layout":"diagonal_up","style":"ring","size":70,"backing":"acrylic","backing_color":[0,0,0],"backing_opacity":30,"sections":[{"sensor":"gpu_load","color":[1,2,3]},{"sensor":null}]}}}}"#,
+            r#"{"cmd":"apply","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlay":{"layout":"diagonal_up","style":"ring","size":70,"material":"acrylic","opacity":80,"backing":"color","backing_color":[0,0,0],"backing_opacity":30,"sections":[{"sensor":"gpu_load","color":[1,2,3]},{"sensor":null}]}}}}"#,
             r#"{"cmd":"apply","device":"a","config":{"profile":{"transform":{"scaling":"center_crop"}}}}"#,
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,

@@ -385,7 +385,7 @@ function devicePage(id) {
     return row;
   });
   const tint = color("Background color", (p) => p.overlay.backing_color, (p, v) => { p.overlay.backing_color = v; });
-  const seeThrough = slider("Transparency", { min: 0, max: 100 }, (v) => `${v}%`, (p) => 100 - p.overlay.backing_opacity, (p, v) => { p.overlay.backing_opacity = 100 - v; });
+  const seeThrough = slider("Background transparency", { min: 0, max: 100 }, (v) => `${v}%`, (p) => 100 - p.overlay.backing_opacity, (p, v) => { p.overlay.backing_opacity = 100 - v; });
   syncs.push(() => {
     const clear = config().profile.overlay.backing === "clear";
     for (const element of [tint, ...seeThrough]) element.style.display = clear ? "none" : "";
@@ -395,11 +395,13 @@ function devicePage(id) {
     source.textContent = state.cpu_temperature ? "CPU temperature comes from AIDA64."
       : "Windows gives the CPU temperature to kernel drivers only, and Omni LCD does not install one. If you have AIDA64, keep it running and turn on File, Preferences, Hardware Monitoring, External Applications, Enable shared memory. Omni LCD then shows it by itself.";
   });
-  const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0" },
+  const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0;grid-template-columns:180px 1fr" },
     h("span", {}, "Look"), h("div", {}, segments([["number", "Number"], ["bar", "Number and bar"], ["ring", "Dial"]], (p) => p.overlay.style, (p, _, v) => { p.overlay.style = v; })),
     slider("Text size", { min: 30, max: 100 }, (v) => `${v}%`, (p) => p.overlay.size, (p, v) => { p.overlay.size = v; }),
+    h("span", {}, "Text style"), h("div", {}, segments([["solid", "Solid"], ["acrylic", "Acrylic", "Frosted glass: the picture shows through the text, blurred"]], (p) => p.overlay.material, (p, _, v) => { p.overlay.material = v; })),
+    slider("Text transparency", { min: 0, max: 90 }, (v) => `${v}%`, (p) => 100 - p.overlay.opacity, (p, v) => { p.overlay.opacity = 100 - v; }),
     h("span", {}, "Background"), h("div", { class: "row" },
-      segments([["clear", "None"], ["color", "Color"], ["acrylic", "Acrylic", "The picture is blurred behind the values"]], (p) => p.overlay.backing, (p, _, v) => { p.overlay.backing = v; }), tint),
+      segments([["clear", "None"], ["color", "Color"]], (p) => p.overlay.backing, (p, _, v) => { p.overlay.backing = v; }), tint),
     seeThrough,
     h("span", {}, "Color for all"), h("div", { class: "row" }, swatches((p, v) => p.overlay.sections.forEach((s) => { s.color = v; })))), rows);
   syncs.push(() => { look.style.display = config().profile.overlay.layout === "off" ? "none" : ""; });

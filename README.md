@@ -36,7 +36,7 @@ more, but only while it is open. Without sensor values Omni LCD needs less: see
   the preview. Turn, mirror and set the background color.
 - **Sensors over the picture** in ready-made arrangements: the whole display, rows,
   columns, quarters or diagonals. Choose the value and color of every section, the
-  text size, numbers, bars or dials, and a transparent or acrylic background. Everything is fitted for you, also on the
+  text size, numbers, bars or dials, solid, transparent or acrylic text, and a background color. Everything is fitted for you, also on the
   round display.
 - **Changes show on the display at once**, and *Undo* takes them back.
 - **Upside down or sideways displays**: tell Omni LCD how each one is mounted.

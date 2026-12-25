@@ -103,6 +103,5 @@ mod tests {
         for id in ["product", "usb", "screen", "program", "testing", "report"] {
             assert!(form.contains(&format!("    id: {id}\n")), "{id}");
         }
-        assert!(form.contains(r#"options: ["Yes", "No"]"#));
     }
 }
