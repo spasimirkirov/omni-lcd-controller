@@ -19,10 +19,13 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = "3.5.4"
 hidapi = "2.6.7"
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 jpeg-encoder = "0.7.1"
 thiserror = "2.0.24"
 windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Security"] }
+
+[dev-dependencies]
+gif = "0.14"
 
 [profile.release]
 lto = "thin"

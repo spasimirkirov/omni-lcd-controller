@@ -5,15 +5,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
-use clap::{Args, Parser, Subcommand};
-use image::imageops::{self, FilterType};
+use anyhow::{Context, Result, anyhow, bail};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use ttpal::benchmark::{self, Report, percentile};
 use ttpal::devices::discovery::{DiscoveredDevice, discover};
 use ttpal::devices::thermaltake::ThermaltakeLcd;
 use ttpal::devices::thermaltake::protocol::{Command, coolant_temperature};
 use ttpal::devices::{DisplayDriver, EncodedFrame};
+use ttpal::media::RenderOptions;
+use ttpal::media::transform::{Rotation, Scaling, Transform};
 use ttpal::patterns::{self, Pattern};
+use ttpal::player::{Media, Player};
 use ttpal::{encoder, system};
 
 /// The panels are reported to fall back to their own screen without new frames.
@@ -48,14 +50,15 @@ enum Cmd {
         #[arg(long, default_value_t = 4)]
         seconds: u64,
     },
-    /// Show an image file, scaled to fit
-    Image {
+    /// Play a PNG, JPEG, BMP, GIF or WebP file
+    #[command(visible_alias = "image")]
+    Play {
         #[command(flatten)]
         target: Target,
         #[command(flatten)]
         stream: Stream,
-        #[arg(long)]
-        file: PathBuf,
+        #[command(flatten)]
+        media: MediaArgs,
         #[arg(long, default_value_t = 30)]
         seconds: u64,
     },
@@ -101,6 +104,107 @@ struct Stream {
     stream_mode: bool,
 }
 
+#[derive(Args)]
+struct MediaArgs {
+    #[arg(long)]
+    file: PathBuf,
+    #[arg(long, value_enum, default_value = "fit")]
+    scaling: ScalingArg,
+    /// Picture size for `--scaling manual`; 1 keeps the original pixels
+    #[arg(long, default_value_t = 1.0)]
+    zoom: f64,
+    /// Horizontal offset in pixels for `--scaling manual`
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    x: f64,
+    /// Vertical offset in pixels for `--scaling manual`
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    y: f64,
+    /// Clockwise rotation: 0, 90, 180 or 270
+    #[arg(long, default_value = "0", value_parser = parse_rotation)]
+    rotate: Rotation,
+    #[arg(long)]
+    flip_horizontal: bool,
+    #[arg(long)]
+    flip_vertical: bool,
+    /// Background colour as RRGGBB
+    #[arg(long, default_value = "000000", value_parser = parse_color)]
+    background: Color,
+    #[arg(long, default_value_t = 1.0)]
+    speed: f64,
+    /// Upper limit; slower media is not sent more often
+    #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u32).range(1..=60))]
+    max_fps: u32,
+    /// Play once and keep the last frame
+    #[arg(long)]
+    once: bool,
+    /// Memory limit for encoded frames, per display
+    #[arg(long, default_value_t = 16)]
+    cache_mb: usize,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ScalingArg {
+    Fit,
+    Fill,
+    Stretch,
+    CenterCrop,
+    Manual,
+}
+
+#[derive(Clone, Copy)]
+struct Color([u8; 3]);
+
+fn parse_rotation(text: &str) -> Result<Rotation, String> {
+    match text {
+        "0" => Ok(Rotation::R0),
+        "90" => Ok(Rotation::R90),
+        "180" => Ok(Rotation::R180),
+        "270" => Ok(Rotation::R270),
+        _ => Err("use 0, 90, 180 or 270".into()),
+    }
+}
+
+fn parse_color(text: &str) -> Result<Color, String> {
+    let digits = text.trim_start_matches('#');
+    match u32::from_str_radix(digits, 16) {
+        Ok(value) if digits.len() == 6 => {
+            let [_, r, g, b] = value.to_be_bytes();
+            Ok(Color([r, g, b]))
+        }
+        _ => Err("use six hexadecimal digits, such as 00AACC".into()),
+    }
+}
+
+impl MediaArgs {
+    fn media(&self, quality: u8) -> Media {
+        Media {
+            path: self.file.clone(),
+            render: RenderOptions {
+                transform: Transform {
+                    scaling: match self.scaling {
+                        ScalingArg::Fit => Scaling::Fit,
+                        ScalingArg::Fill => Scaling::Fill,
+                        ScalingArg::Stretch => Scaling::Stretch,
+                        ScalingArg::CenterCrop => Scaling::CenterCrop,
+                        ScalingArg::Manual => Scaling::Manual {
+                            scale: self.zoom,
+                            x: self.x,
+                            y: self.y,
+                        },
+                    },
+                    rotation: self.rotate,
+                    flip_horizontal: self.flip_horizontal,
+                    flip_vertical: self.flip_vertical,
+                    background: self.background.0,
+                },
+                quality,
+                cache_bytes: self.cache_mb.saturating_mul(1024 * 1024),
+            },
+            looping: !self.once,
+        }
+    }
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let stop = Arc::new(AtomicBool::new(false));
@@ -136,22 +240,12 @@ fn main() -> Result<()> {
                 Ok(())
             })
         }
-        Cmd::Image {
+        Cmd::Play {
             target,
             stream,
-            file,
+            media,
             seconds,
-        } => {
-            let source = image::open(&file)
-                .with_context(|| format!("cannot read {}", file.display()))?
-                .to_rgb8();
-            for_each_device(&target, stream, |id, lcd| {
-                let caps = lcd.capabilities();
-                let jpeg =
-                    encoder::encode_jpeg(&fit(&source, caps.width, caps.height), stream.quality)?;
-                show(id, "image", lcd, jpeg, seconds, &stop)
-            })
-        }
+        } => play(&target, stream, &media, Duration::from_secs(seconds), &stop),
         Cmd::Benchmark {
             target,
             stream,
@@ -191,6 +285,60 @@ fn main() -> Result<()> {
             );
             result
         }
+    }
+}
+
+/// Plays through the same workers the desktop application will use.
+fn play(
+    target: &Target,
+    stream: Stream,
+    args: &MediaArgs,
+    duration: Duration,
+    stop: &AtomicBool,
+) -> Result<()> {
+    let mut players = Vec::new();
+    for (id, lcd) in connect(target)? {
+        prepare(&lcd, stream).with_context(|| id.clone())?;
+        let player = Player::spawn(Box::new(lcd), args.max_fps)?;
+        player.set_speed(args.speed);
+        player.play(args.media(stream.quality));
+        players.push((id, player));
+    }
+    let (cpu, started) = (system::cpu_time(), Instant::now());
+    while started.elapsed() < duration && !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let busy = (system::cpu_time() - cpu).as_secs_f64() / elapsed;
+    let memory = system::working_set() as f64 / 1e6;
+    let mut errors = Vec::new();
+    for (id, player) in &players {
+        let s = player.status();
+        println!(
+            "{id}: sent {} ({:.2} FPS), skipped {}, unanswered {}, cache {:.1} MB{}",
+            s.sent,
+            s.sent as f64 / elapsed,
+            s.skipped,
+            s.unanswered,
+            s.cached_bytes as f64 / 1e6,
+            if s.fully_cached {
+                ""
+            } else {
+                " (not fully cached)"
+            },
+        );
+        for error in [s.device_error, s.media_error].into_iter().flatten() {
+            errors.push(format!("{id}: {error}"));
+        }
+    }
+    println!(
+        "process: {:.2}% of one core, working set {memory:.1} MB",
+        busy * 100.0
+    );
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(anyhow!(errors.join("\n")))
     }
 }
 
@@ -355,7 +503,7 @@ fn show(
     seconds: u64,
     stop: &AtomicBool,
 ) -> Result<()> {
-    let frame = EncodedFrame { jpeg };
+    let frame = EncodedFrame { jpeg: jpeg.into() };
     let until = Instant::now() + Duration::from_secs(seconds);
     let mut first = true;
     while !stop.load(Ordering::Relaxed) {
@@ -384,22 +532,6 @@ fn show(
         }
     }
     Ok(())
-}
-
-/// Scales to fit and centres on black.
-fn fit(source: &image::RgbImage, w: u32, h: u32) -> image::RgbImage {
-    let scale = (w as f32 / source.width() as f32).min(h as f32 / source.height() as f32);
-    let size = |v: u32, max| ((v as f32 * scale).round() as u32).clamp(1, max);
-    let (sw, sh) = (size(source.width(), w), size(source.height(), h));
-    let scaled = imageops::resize(source, sw, sh, FilterType::Lanczos3);
-    let mut canvas = image::RgbImage::new(w, h);
-    imageops::replace(
-        &mut canvas,
-        &scaled,
-        i64::from((w - sw) / 2),
-        i64::from((h - sh) / 2),
-    );
-    canvas
 }
 
 fn ms(d: Duration) -> f64 {

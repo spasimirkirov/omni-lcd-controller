@@ -10,8 +10,9 @@ Confidence labels:
 - **Hypothesis** / **Unknown**.
 
 > Hardware tests ran on one 233C (firmware reply `42`) and one 233D (firmware
-> reply `46`). A device reply does not prove that the picture is visible;
-> visual confirmation by the owner is still pending.
+> reply `46`). The owner watched the test patterns and the animation on
+> both LCDs and approved the result (2026-12-25), without itemised notes on
+> orientation, colours or large frames.
 
 ## Sources
 

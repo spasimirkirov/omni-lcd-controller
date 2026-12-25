@@ -77,7 +77,7 @@ pub fn run(
         report.jpeg_bytes.push(jpeg.len());
 
         let now = Instant::now();
-        match driver.send_frame(&EncodedFrame { jpeg }) {
+        match driver.send_frame(&EncodedFrame { jpeg: jpeg.into() }) {
             Ok(receipt) => {
                 failures = 0;
                 report.submitted += 1;
@@ -132,6 +132,7 @@ mod tests {
                 height: 128,
                 shape: DisplayShape::Rectangle,
                 brightness: false,
+                max_frame_bytes: usize::MAX,
             }
         }
         fn connect(&mut self) -> Result<(), DriverError> {

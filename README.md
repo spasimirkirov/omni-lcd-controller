@@ -4,16 +4,16 @@ Your hardware. Your pixels.
 
 A lightweight, open-source LCD controller for Thermaltake devices on Windows.
 
-**Status: early prototype.** Only a command-line tool exists. Both LCDs
-accept frames, but the visible result is not confirmed yet. See
+**Status: early prototype.** Only a command-line tool exists. It plays pictures
+and animations on both LCDs. See
 [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md).
 
 ## Target devices
 
 | Device | USB ID | Status |
 | --- | --- | --- |
-| 2.1" round LCD, 480x480 | 264A:233C | Accepts frames, visual check pending |
-| 3.9" LCD panel, 480x128 | 264A:233D | Accepts frames, visual check pending |
+| 2.1" round LCD, 480x480 | 264A:233C | Works (one unit tested) |
+| 3.9" LCD panel, 480x128 | 264A:233D | Works (one unit tested) |
 
 ## Build
 
@@ -22,7 +22,11 @@ Requires Rust and the MSVC build tools.
 ```
 cargo build --release
 target\release\ttpal-cli.exe devices
+target\release\ttpal-cli.exe play --all --file animation.gif --scaling fill
 ```
+
+`play` accepts PNG, JPEG, BMP, GIF and WebP; `play --help` lists scaling,
+rotation, flips, speed and the other options.
 
 Close TT RGB PLUS before using any command that sends data to an LCD.
 

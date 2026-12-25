@@ -3,7 +3,7 @@
 pub mod discovery;
 pub mod thermaltake;
 
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hidapi::{HidApi, HidResult};
@@ -20,12 +20,14 @@ pub struct DisplayCapabilities {
     pub height: u32,
     pub shape: DisplayShape,
     pub brightness: bool,
+    /// Largest JPEG the display protocol can carry.
+    pub max_frame_bytes: usize,
 }
 
 /// A baseline JPEG that already matches the target display's resolution.
 #[derive(Debug, Clone)]
 pub struct EncodedFrame {
-    pub jpeg: Vec<u8>,
+    pub jpeg: Arc<[u8]>,
 }
 
 /// Outcome of handing one frame to a display.

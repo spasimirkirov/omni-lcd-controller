@@ -3,5 +3,7 @@
 pub mod benchmark;
 pub mod devices;
 pub mod encoder;
+pub mod media;
 pub mod patterns;
+pub mod player;
 pub mod system;

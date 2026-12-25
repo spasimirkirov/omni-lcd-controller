@@ -47,4 +47,4 @@ indication.
 - The sweep steps were 5 s, not 60 s. 60 FPS on the panel needs a 60 s run
   before it is claimed as supported.
 - Neither LCD was benchmarked alone.
-- No visual or camera-based measurement yet.
+- The owner approved the visible result; there is no camera-based measurement.

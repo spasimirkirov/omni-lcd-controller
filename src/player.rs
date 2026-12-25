@@ -1,0 +1,577 @@
+//! One worker thread per display. Workers share nothing, so a slow or
+//! disconnected display cannot affect another one.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::devices::{DisplayDriver, EncodedFrame};
+use crate::media::{MediaError, MediaReader, RenderOptions};
+
+/// The panels are reported to fall back to their own screen without new frames.
+const REFRESH: Duration = Duration::from_secs(1);
+const FIRST_RETRY: Duration = Duration::from_secs(1);
+const LAST_RETRY: Duration = Duration::from_secs(10);
+/// When playback is this late, continue from the current frame instead of
+/// chasing the clock (slow decoding, or the computer was asleep).
+const MAX_LAG: Duration = Duration::from_millis(500);
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Media {
+    pub path: PathBuf,
+    pub render: RenderOptions,
+    /// Repeat for ever; otherwise the last frame stays on screen.
+    pub looping: bool,
+}
+
+#[derive(Debug)]
+enum Command {
+    Play(Media),
+    Stop,
+    Pause(bool),
+    Speed(f64),
+    MaxFps(u32),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    pub connected: bool,
+    pub playing: Option<PathBuf>,
+    pub paused: bool,
+    /// Frames handed to the display, including repeats of an unchanged picture.
+    pub sent: u64,
+    /// Media frames never sent: too late, over the FPS limit, or identical.
+    pub skipped: u64,
+    /// Frames the display did not reply to in time.
+    pub unanswered: u64,
+    pub cached_bytes: usize,
+    pub fully_cached: bool,
+    pub device_error: Option<String>,
+    pub media_error: Option<String>,
+}
+
+/// Controls one display. Dropping it stops the worker.
+pub struct Player {
+    commands: Option<Sender<Command>>,
+    status: Arc<Mutex<Status>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Player {
+    /// Connects in the background and keeps retrying while the display is away.
+    pub fn spawn(driver: Box<dyn DisplayDriver>, max_fps: u32) -> std::io::Result<Self> {
+        let (sender, commands) = channel();
+        let status = Arc::new(Mutex::new(Status::default()));
+        let shared = status.clone();
+        let thread = thread::Builder::new()
+            .name("display".into())
+            .spawn(move || {
+                // Built here because decoders cannot move between threads.
+                let worker = Worker {
+                    driver,
+                    commands,
+                    shared,
+                    status: Status::default(),
+                    playback: None,
+                    speed: 1.0,
+                    interval: interval(max_fps),
+                    retry_at: Instant::now(),
+                    retry_delay: FIRST_RETRY,
+                    slot: Instant::now(),
+                    last_sent: None,
+                };
+                worker.run();
+            })?;
+        Ok(Self {
+            commands: Some(sender),
+            status,
+            thread: Some(thread),
+        })
+    }
+
+    /// If the file cannot be opened, the current media keeps playing.
+    pub fn play(&self, media: Media) {
+        self.send(Command::Play(media));
+    }
+
+    pub fn stop(&self) {
+        self.send(Command::Stop);
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.send(Command::Pause(paused));
+    }
+
+    /// 1.0 is the original speed.
+    pub fn set_speed(&self, speed: f64) {
+        self.send(Command::Speed(speed));
+    }
+
+    /// Upper limit; slower media is not sent more often.
+    pub fn set_max_fps(&self, fps: u32) {
+        self.send(Command::MaxFps(fps));
+    }
+
+    pub fn status(&self) -> Status {
+        lock(&self.status).clone()
+    }
+
+    fn send(&self, command: Command) {
+        if let Some(commands) = &self.commands {
+            // Fails only if the worker is gone, which the status already shows.
+            let _ = commands.send(command);
+        }
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.commands = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn lock(status: &Mutex<Status>) -> std::sync::MutexGuard<'_, Status> {
+    status.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn interval(fps: u32) -> Duration {
+    Duration::from_secs(1) / fps.clamp(1, 60)
+}
+
+/// Maps wall time to media time.
+struct Clock {
+    wall: Instant,
+    media: Duration,
+    speed: f64,
+    paused: bool,
+}
+
+impl Clock {
+    fn position(&self, now: Instant) -> Duration {
+        if self.paused {
+            return self.media;
+        }
+        self.media + now.saturating_duration_since(self.wall).mul_f64(self.speed)
+    }
+
+    fn when(&self, media: Duration) -> Option<Instant> {
+        let ahead = media.saturating_sub(self.media).div_f64(self.speed);
+        (!self.paused).then(|| self.wall + ahead)
+    }
+
+    fn set(&mut self, now: Instant, media: Duration) {
+        self.wall = now;
+        self.media = media;
+    }
+
+    fn change(&mut self, now: Instant, speed: f64, paused: bool) {
+        self.set(now, self.position(now));
+        self.speed = speed;
+        self.paused = paused;
+    }
+}
+
+struct Playback {
+    media: Media,
+    reader: MediaReader,
+    clock: Clock,
+    current: EncodedFrame,
+    /// Media time at which the current frame ends, `None` if it stays for good.
+    ends: Option<Duration>,
+    current_sent: bool,
+}
+
+impl Playback {
+    fn open(media: Media, driver: &dyn DisplayDriver, speed: f64) -> Result<Self, MediaError> {
+        let mut reader = MediaReader::open(&media.path, media.render, driver.capabilities())?;
+        let first = reader.next_frame(|_| true)?.ok_or(MediaError::Empty)?;
+        Ok(Self {
+            media,
+            reader,
+            clock: Clock {
+                wall: Instant::now(),
+                media: Duration::ZERO,
+                speed,
+                paused: false,
+            },
+            current: first.image.ok_or(MediaError::Empty)?,
+            ends: Some(first.delay),
+            current_sent: false,
+        })
+    }
+
+    /// Moves to the frame that belongs on screen now and returns how many
+    /// frames were passed over without being sent.
+    fn advance(&mut self) -> Result<u64, MediaError> {
+        let mut skipped = 0;
+        let started = Instant::now();
+        while let Some(ends) = self.ends {
+            let now = Instant::now();
+            let position = self.clock.position(now);
+            if position < ends {
+                break;
+            }
+            if position - ends > MAX_LAG.mul_f64(self.clock.speed) || started.elapsed() > MAX_LAG {
+                self.clock.set(now, ends);
+            }
+            let position = self.clock.position(now);
+            match self.reader.next_frame(|delay| ends + delay > position)? {
+                Some(frame) => {
+                    skipped += u64::from(!self.current_sent);
+                    self.current_sent = false;
+                    self.ends = Some(ends + frame.delay);
+                    if let Some(image) = frame.image {
+                        self.current = image;
+                    }
+                }
+                None if self.media.looping && self.reader.position() > 1 => {
+                    self.reader.rewind()?;
+                }
+                None => self.ends = None,
+            }
+        }
+        Ok(skipped)
+    }
+}
+
+struct Worker {
+    driver: Box<dyn DisplayDriver>,
+    commands: Receiver<Command>,
+    shared: Arc<Mutex<Status>>,
+    status: Status,
+    playback: Option<Playback>,
+    speed: f64,
+    interval: Duration,
+    retry_at: Instant,
+    retry_delay: Duration,
+    /// Earliest time for the next frame under the FPS limit.
+    slot: Instant,
+    last_sent: Option<(Instant, EncodedFrame)>,
+}
+
+impl Worker {
+    fn run(mut self) {
+        loop {
+            loop {
+                match self.commands.try_recv() {
+                    Ok(command) => self.handle(command),
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return,
+                }
+            }
+            if !self.status.connected && Instant::now() >= self.retry_at {
+                match self.driver.connect() {
+                    Ok(()) => {
+                        self.status.connected = true;
+                        self.last_sent = None;
+                    }
+                    Err(e) => self.device_failed(e.to_string()),
+                }
+            }
+            let wake = if self.status.connected {
+                self.play()
+            } else {
+                Some(self.retry_at)
+            };
+            lock(&self.shared).clone_from(&self.status);
+            match self.wait(wake) {
+                Ok(Some(command)) => self.handle(command),
+                Ok(None) => {}
+                Err(()) => return,
+            }
+        }
+    }
+
+    fn handle(&mut self, command: Command) {
+        let now = Instant::now();
+        match command {
+            Command::Play(media) => match Playback::open(media, self.driver.as_ref(), self.speed) {
+                Ok(playback) => {
+                    self.status.playing = Some(playback.media.path.clone());
+                    self.status.paused = false;
+                    self.status.media_error = None;
+                    self.playback = Some(playback);
+                }
+                Err(e) => self.status.media_error = Some(e.to_string()),
+            },
+            Command::Stop => {
+                self.playback = None;
+                self.last_sent = None;
+                self.status.playing = None;
+                self.status.paused = false;
+            }
+            Command::Pause(paused) => {
+                if let Some(p) = &mut self.playback {
+                    p.clock.change(now, self.speed, paused);
+                    self.status.paused = paused;
+                }
+            }
+            Command::Speed(speed) if speed.is_finite() => {
+                self.speed = speed.clamp(0.1, 10.0);
+                if let Some(p) = &mut self.playback {
+                    p.clock.change(now, self.speed, p.clock.paused);
+                }
+            }
+            Command::Speed(_) => {}
+            Command::MaxFps(fps) => {
+                self.interval = interval(fps);
+                self.slot = now;
+            }
+        }
+    }
+
+    /// Sends a frame if one is due and returns when to look again.
+    fn play(&mut self) -> Option<Instant> {
+        let playback = self.playback.as_mut()?;
+        match playback.advance() {
+            Ok(skipped) => self.status.skipped += skipped,
+            Err(e) => {
+                self.status.media_error = Some(e.to_string());
+                playback.ends = None;
+            }
+        }
+        self.status.cached_bytes = playback.reader.cached_bytes();
+        self.status.fully_cached = playback.reader.fully_cached();
+
+        let now = Instant::now();
+        let refresh_at = match &self.last_sent {
+            Some((at, frame)) if frame.jpeg == playback.current.jpeg => *at + REFRESH,
+            _ => now,
+        };
+        if now >= refresh_at && now >= self.slot {
+            // Counting from the previous slot keeps small delays from adding up.
+            self.slot = (self.slot + self.interval).max(now);
+            let frame = playback.current.clone();
+            match self.driver.send_frame(&frame) {
+                Ok(receipt) => {
+                    playback.current_sent = true;
+                    self.last_sent = Some((now, frame));
+                    self.status.sent += 1;
+                    self.status.unanswered += u64::from(receipt.acknowledged.is_none());
+                    self.status.device_error = None;
+                    self.retry_delay = FIRST_RETRY;
+                }
+                Err(e) => {
+                    self.device_failed(e.to_string());
+                    return Some(self.retry_at);
+                }
+            }
+            let next = playback.ends.and_then(|ends| playback.clock.when(ends));
+            let refresh = now + REFRESH;
+            return Some(
+                next.map_or(refresh, |next| next.min(refresh))
+                    .max(self.slot),
+            );
+        }
+        let next = playback.ends.and_then(|ends| playback.clock.when(ends));
+        Some(
+            next.map_or(refresh_at, |next| next.min(refresh_at))
+                .max(self.slot),
+        )
+    }
+
+    fn device_failed(&mut self, error: String) {
+        self.driver.disconnect();
+        self.status.connected = false;
+        self.status.device_error = Some(error);
+        self.retry_at = Instant::now() + self.retry_delay;
+        self.retry_delay = (self.retry_delay * 2).min(LAST_RETRY);
+    }
+
+    /// Waits for a command or for `until`; `Err` means the player was dropped.
+    fn wait(&self, until: Option<Instant>) -> Result<Option<Command>, ()> {
+        let Some(until) = until else {
+            return self.commands.recv().map(Some).map_err(|_| ());
+        };
+        // Channel timeouts are only as precise as the 15.6 ms system timer, while
+        // `sleep` uses a high-resolution one. Finish the wait with the latter.
+        const COARSE: Duration = Duration::from_millis(20);
+        let left = until.saturating_duration_since(Instant::now());
+        if left > COARSE {
+            match self.commands.recv_timeout(left - COARSE) {
+                Ok(command) => return Ok(Some(command)),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(()),
+            }
+        }
+        thread::sleep(until.saturating_duration_since(Instant::now()));
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::devices::{DisplayCapabilities, DriverError, FrameReceipt};
+    use crate::media::tests::{CAPS, TempFile, gif};
+
+    #[derive(Default)]
+    struct Log {
+        frames: Vec<(Instant, EncodedFrame)>,
+        connects: u32,
+        /// The next send fails.
+        unplug: bool,
+    }
+
+    struct Fake {
+        log: Arc<Mutex<Log>>,
+        delay: Duration,
+    }
+
+    impl DisplayDriver for Fake {
+        fn capabilities(&self) -> DisplayCapabilities {
+            CAPS
+        }
+        fn connect(&mut self) -> Result<(), DriverError> {
+            self.log.lock().unwrap().connects += 1;
+            Ok(())
+        }
+        fn disconnect(&mut self) {}
+        fn send_frame(&mut self, frame: &EncodedFrame) -> Result<FrameReceipt, DriverError> {
+            thread::sleep(self.delay);
+            let mut log = self.log.lock().unwrap();
+            if std::mem::take(&mut log.unplug) {
+                return Err(DriverError::NotConnected);
+            }
+            log.frames.push((Instant::now(), frame.clone()));
+            Ok(FrameReceipt {
+                transfer: self.delay,
+                acknowledged: Some(Duration::ZERO),
+            })
+        }
+    }
+
+    fn start(delay_ms: u64, max_fps: u32) -> (Player, Arc<Mutex<Log>>) {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let fake = Fake {
+            log: log.clone(),
+            delay: Duration::from_millis(delay_ms),
+        };
+        (Player::spawn(Box::new(fake), max_fps).unwrap(), log)
+    }
+
+    fn media(file: &TempFile, looping: bool) -> Media {
+        Media {
+            path: file.0.clone(),
+            render: RenderOptions::default(),
+            looping,
+        }
+    }
+
+    fn sleep(ms: u64) {
+        thread::sleep(Duration::from_millis(ms));
+    }
+
+    fn count(log: &Mutex<Log>) -> usize {
+        log.lock().unwrap().frames.len()
+    }
+
+    #[test]
+    fn slow_media_is_not_sent_faster_and_loops() {
+        let file = TempFile::new("loop.gif", &gif(&[(0, 10), (1, 20)]));
+        let (player, log) = start(0, 60);
+        player.play(media(&file, true));
+        sleep(1000);
+        // 300 ms per pass with two frames: 6-7 frames in a second.
+        let sent = count(&log);
+        assert!((5..=8).contains(&sent), "{sent}");
+        assert!(player.status().fully_cached);
+    }
+
+    #[test]
+    fn without_looping_the_last_frame_is_refreshed() {
+        let file = TempFile::new("once.gif", &gif(&[(0, 5), (1, 5)]));
+        let (player, log) = start(0, 60);
+        player.play(media(&file, false));
+        sleep(1400);
+        let log = log.lock().unwrap();
+        assert_eq!(log.frames.len(), 3, "two frames and one refresh");
+        assert_eq!(log.frames[1].1.jpeg, log.frames[2].1.jpeg);
+        drop(log);
+        drop(player);
+    }
+
+    #[test]
+    fn fps_limit_and_slow_display_skip_frames() {
+        // 50 FPS source, first limited to 10 FPS, then by a 100 ms transfer.
+        let frames: Vec<_> = (0..50).map(|i| (i % 3, 2)).collect();
+        let file = TempFile::new("fast.gif", &gif(&frames));
+        for (delay, fps) in [(0, 10), (100, 60)] {
+            let (player, log) = start(delay, fps);
+            player.play(media(&file, true));
+            sleep(1000);
+            let (sent, skipped) = (count(&log), player.status().skipped);
+            assert!((6..=11).contains(&sent), "{sent}");
+            assert!(skipped >= 25, "{skipped}");
+        }
+    }
+
+    #[test]
+    fn pause_and_speed() {
+        let frames: Vec<_> = (0..30).map(|i| (i % 3, 10)).collect();
+        let file = TempFile::new("pause.gif", &gif(&frames));
+        let (player, log) = start(0, 60);
+        player.play(media(&file, true));
+        sleep(150);
+        player.set_paused(true);
+        sleep(50);
+        let before = count(&log);
+        sleep(500);
+        assert_eq!(count(&log), before);
+        assert!(player.status().paused);
+        player.set_paused(false);
+        player.set_speed(4.0);
+        sleep(500);
+        // 40 FPS instead of 10.
+        let sent = count(&log) - before;
+        assert!((12..=22).contains(&sent), "{sent}");
+    }
+
+    #[test]
+    fn reconnects_after_a_failure_without_affecting_others() {
+        let file = TempFile::new("unplug.gif", &gif(&[(0, 5), (1, 5)]));
+        let (first, first_log) = start(0, 60);
+        let (second, second_log) = start(0, 60);
+        first.play(media(&file, true));
+        second.play(media(&file, true));
+        sleep(200);
+        first_log.lock().unwrap().unplug = true;
+        sleep(200);
+        assert!(!first.status().connected);
+        assert!(first.status().device_error.is_some());
+        let (stopped, running) = (count(&first_log), count(&second_log));
+        sleep(1200);
+        assert!(first.status().connected);
+        assert!(first.status().device_error.is_none());
+        assert_eq!(first_log.lock().unwrap().connects, 2);
+        assert!(count(&first_log) > stopped);
+        assert!(count(&second_log) >= running + 15);
+    }
+
+    #[test]
+    fn a_bad_file_keeps_the_current_media() {
+        let file = TempFile::new("good.gif", &gif(&[(0, 5), (1, 5)]));
+        let (player, log) = start(0, 60);
+        player.play(media(&file, true));
+        player.play(Media {
+            path: "missing.gif".into(),
+            ..media(&file, true)
+        });
+        sleep(300);
+        let status = player.status();
+        assert_eq!(status.playing.as_ref(), Some(&file.0));
+        assert!(status.media_error.is_some());
+        assert!(count(&log) > 2);
+        player.stop();
+        sleep(50);
+        let stopped = count(&log);
+        sleep(200);
+        assert_eq!(count(&log), stopped);
+        assert!(player.status().playing.is_none());
+    }
+}

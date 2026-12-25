@@ -7,7 +7,7 @@
 - Coolant temperature stayed stable with TT RGB PLUS closed at light load.
   Sustained CPU load is not tested.
 
-## Milestone 1 - Hardware prototype: transfer works, visual check pending
+## Milestone 1 - Hardware prototype: done
 
 Implemented:
 
@@ -29,13 +29,36 @@ Tests performed (2026-12-25):
 - 60 s at 30 FPS on both LCDs: no failed or dropped simple frames, 7.1 MB working
   set, 0.55% machine CPU. See [the results](benchmarks/initial-hardware-results.md).
 
-Not tested: visible colours, orientation and corruption; `image`; `--stream-mode`;
-`--brightness`; USB reconnect; sleep/resume.
+- The owner watched the test loop on both LCDs and approved it, without itemised
+  notes on orientation, colours or large frames.
 
-Remaining:
+Not tested: `--stream-mode`; `--brightness`; unplugging the real USB device;
+sleep/resume.
 
-- Owner confirms what the LCDs actually show.
-- 60 s run of the 233D panel at 60 FPS, and each LCD benchmarked alone.
+## Milestone 2 - Core media engine: done
+
+Implemented:
+
+- `src/media/`: PNG, JPEG (with EXIF orientation), BMP, GIF and animated WebP;
+  fit, fill, stretch, centre crop, manual position, rotation, flips, background.
+- `src/player.rs`: one worker thread per display with looping, pause, speed, FPS
+  limit, frame skipping and reconnection with 1-10 s delays.
+- CLI command `play` (alias `image`), and `examples/make_test_gif.rs`.
+
+Tests performed (2026-12-25): 30 unit tests, clippy and formatting pass. On both
+LCDs at once, 60-frame animations at 25 FPS; every sent frame was answered:
+
+| Media | 233C / 233D | CPU, one core | Memory |
+| --- | --- | --- | --- |
+| GIF 480x480, 12 s | 24.96 / 25.04 FPS | 3.9% | 6.7 MB |
+| GIF 1280x720, fill, 12 s | 24.96 / 25.04 FPS | 9.5% | 7.7 MB |
+| Same, cache disabled, 10 s | 24.88 / 24.98 FPS | 42% | 15.4 MB |
+| Animated WebP, rotated 90 degrees, 8 s | 24.86 / 24.98 FPS | 5.8% | 7.2 MB |
+| GIF at double speed, limit 60 FPS, 8 s | 33.81 / 49.84 FPS | 4.1% | 7.0 MB |
+
+These are simple generated pictures; detailed media costs more. The visible
+result of these runs is not confirmed yet. Reconnection is tested only with a
+simulated display.
 
 ## Decisions
 
@@ -43,6 +66,11 @@ Remaining:
 - One driver with two profiles, because both LCDs share the protocol.
 - Report lengths select the interface; device IDs come from the USB instance ID,
   so identical models stay distinct.
+- The first pass of an animation decodes while playing and keeps the encoded JPEG
+  frames, up to 16 MB per display. Larger animations are decoded on every pass.
+- GIF delays of 10 ms or less play at 100 ms, as in browsers.
+- An unchanged picture is sent only once per second, to keep the LCD from
+  returning to its own screen.
 - Flash and reset commands do not exist in the code.
 
 ## Needs owner approval or input

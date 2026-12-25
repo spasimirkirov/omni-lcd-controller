@@ -33,6 +33,7 @@ const PROFILES: &[Profile] = &[
             height: 480,
             shape: DisplayShape::Circle,
             brightness: true,
+            max_frame_bytes: protocol::MAX_JPEG_LEN,
         },
     },
     Profile {
@@ -43,6 +44,7 @@ const PROFILES: &[Profile] = &[
             height: 128,
             shape: DisplayShape::Rectangle,
             brightness: true,
+            max_frame_bytes: protocol::MAX_JPEG_LEN,
         },
     },
 ];
