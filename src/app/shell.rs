@@ -13,7 +13,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     ASFW_ANY, AllowSetForegroundWindow, MB_ICONERROR, MessageBoxW, SW_SHOWNORMAL,
 };
 
-pub const BACKGROUND_ARG: &str = "--background";
 /// Ends the running instance; used by the installer.
 pub const QUIT_ARG: &str = "--quit";
 

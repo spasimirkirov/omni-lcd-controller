@@ -854,8 +854,8 @@ function settingsPage() {
   refresh = () => syncs.forEach((sync) => sync());
   return h("div", { style: "max-width:640px" }, h("h1", { style: "margin-bottom:16px" }, "Settings"),
     h("div", { class: "card" }, h("h2", {}, "Start"),
-      check("Launch with Windows (stays next to the clock)", () => state.autostart, (v) => send("autostart", { enabled: v })),
-      check("Open this window when Omni LCD is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v)),
+      check("Launch with Windows", () => state.autostart, (v) => send("autostart", { enabled: v })),
+      check("Open this window when Omni LCD starts (otherwise it stays next to the clock)", () => state.settings.open_panel, (v) => change("open_panel", v)),
       check("Look for new versions once a day", () => state.settings.check_updates, (v) => change("check_updates", v)),
       h("p", { class: "hint" }, "Omni LCD asks GitHub for the list of versions. Nothing is installed until you press Update now.")),
     h("div", { class: "card" }, h("h2", {}, "Displays"),

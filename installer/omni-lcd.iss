@@ -30,7 +30,7 @@ CloseApplications=no
 UsePreviousTasks=no
 
 [Tasks]
-Name: "autostart"; Description: "Start Omni LCD with &Windows (stays next to the clock)"; Flags: unchecked
+Name: "autostart"; Description: "Start Omni LCD with &Windows"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 
 [Files]
@@ -42,7 +42,7 @@ Name: "{autodesktop}\Omni LCD Controller"; Filename: "{app}\omni-lcd.exe"; Tasks
 
 [Registry]
 ; The same entry as "Launch with Windows" in the settings of Omni LCD.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Omni LCD Controller"; ValueData: """{app}\omni-lcd.exe"" --background"; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Omni LCD Controller"; ValueData: """{app}\omni-lcd.exe"""; Tasks: autostart
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Omni LCD Controller"; Flags: deletevalue; Tasks: not autostart
 
 [Run]

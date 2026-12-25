@@ -41,7 +41,7 @@ Check 'automatic start moved' ((Get-Autostart) -contains $name -and (Get-Autosta
 
 $program = "$programs\$name\omni-lcd.exe"
 $data = "$env:LOCALAPPDATA\$name"
-Start-Process $program '--background'
+Start-Process $program
 Wait-For 'the new program runs' { Test-Path "$data\logs\omni-lcd.log" }
 Start-Sleep 2
 Check 'it keeps running' (Get-Process omni-lcd -ErrorAction Ignore)
@@ -54,7 +54,11 @@ Install $New
 Check 'an update closes the program' (-not (Get-Process omni-lcd -ErrorAction Ignore))
 Check 'an update keeps automatic start' ((Get-Autostart) -contains $name)
 
-Install $New '/RELAUNCH=1'
+# `-Wait` would also wait for the program that the installer starts.
+$process = Start-Process $New '/SILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/RELAUNCH=1' -PassThru
+$null = $process.Handle # Keeps the exit code available.
+Check 'an update from inside the program ends in time' $process.WaitForExit(60000)
+Check 'it ends normally' ($process.ExitCode -eq 0)
 Wait-For 'the update function starts the program again' { Get-Process omni-lcd -ErrorAction Ignore }
 
 Install "$programs\$name\unins000.exe"

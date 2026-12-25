@@ -41,6 +41,7 @@ fn show(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
         .inner_size(1240.0, 780.0)
         .min_inner_size(720.0, 480.0)
         .center()
+        .maximized(true)
         .theme(Some(Theme::Dark))
         .background_color(BACKGROUND)
         // The page handles dropped files itself.

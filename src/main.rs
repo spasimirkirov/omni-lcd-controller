@@ -63,7 +63,6 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
     let settings = controller.settings();
     log::set_max_level(settings.log_level);
     let library = Library::new(directory.join("media"))?;
-    let background = std::env::args().any(|a| a == shell::BACKGROUND_ARG);
 
     let for_tray = controller.clone();
     let app = tauri::Builder::default()
@@ -89,7 +88,7 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             }
             handle.state::<Panel>().updater().start(for_tray.clone());
             tray::create(handle, for_tray)?;
-            if settings.open_panel && !background {
+            if settings.open_panel {
                 window::open(handle, None);
             }
             Ok(())

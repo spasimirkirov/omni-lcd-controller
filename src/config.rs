@@ -19,7 +19,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Open the window when Omni LCD is started by hand.
+    /// Open the window when Omni LCD starts; otherwise only the icon appears.
     pub open_panel: bool,
     pub auto_reconnect: bool,
     /// Used for displays that have no profile yet.

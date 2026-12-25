@@ -2,8 +2,6 @@
 
 use windows_registry::CURRENT_USER;
 
-use super::shell::BACKGROUND_ARG;
-
 const KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const VALUE: &str = "Omni LCD Controller";
 /// Used up to 0.1.0-alpha.4.
@@ -30,7 +28,7 @@ pub fn set(enabled: bool) -> anyhow::Result<()> {
     let key = CURRENT_USER.create(KEY)?;
     if enabled {
         let program = std::env::current_exe()?;
-        key.set_string(VALUE, format!("\"{}\" {BACKGROUND_ARG}", program.display()))?;
+        key.set_string(VALUE, format!("\"{}\"", program.display()))?;
     } else {
         key.remove_value(VALUE)?;
     }
