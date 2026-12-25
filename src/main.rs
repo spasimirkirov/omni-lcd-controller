@@ -90,6 +90,8 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             tray::create(handle, for_tray)?;
             if settings.open_panel {
                 window::open(handle, None);
+            } else {
+                window::tidy_up(handle);
             }
             Ok(())
         })

@@ -7,7 +7,9 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetProcessTimes, SetProcessWorkingSetSize,
+};
 
 /// Total CPU time (user + kernel) used by this process.
 pub fn cpu_time() -> Duration {
@@ -39,6 +41,13 @@ pub fn working_set() -> usize {
         K32GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size);
         counters.WorkingSetSize
     }
+}
+
+/// Gives memory back to Windows that is not in use. What is needed again returns by
+/// itself; starting up and the window leave a lot that is not.
+pub fn release_unused_memory() {
+    // SAFETY: the pseudo handle is always valid; these sizes ask for exactly this.
+    unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
 }
 
 /// Whether TT RGB PLUS is running. Both programs writing to one LCD would

@@ -85,7 +85,9 @@ all pages, closing and reopening, refusing to open other sites. Checked with the
 same page in Chrome and both LCDs: cropping. Changing, pausing and restoring from the
 Tauri window were checked on both LCDs too.
 
-Not tested: start with Windows, unplugging a display, sleep and resume.
+Start with Windows was seen working after a sign-in, with both displays found.
+
+Not tested: unplugging a display, sleep and resume.
 
 ## Milestone 4 - Sensors: usable
 
@@ -110,7 +112,13 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
   blurred and tinted. Sections can have a background color with transparency.
 - 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
   59.9 MB working set. With 4 dials and 4 bars instead of one text on each: 15.7% and
-  60.8 MB (20 s). This is over the 50 MB target.
+  60.8 MB (20 s), over the 50 MB target. Up to 17% of one core is about 1% of a
+  processor with 16 threads. Most of it is JPEG encoding: 2.2 ms for a round picture.
+- Most of that memory was left over from starting up and from the window. It now goes
+  back to Windows 10 s after the window closes. With two simulated displays, animations
+  and 4 dials on each, that lowers the working set from 40-45 MB to 9-13 MB at the same
+  frame rates; the running program went from 64 to 11 MB and stayed there. Not measured
+  yet: the new version on both LCDs.
 
 ## Milestone 5 - Local API: usable
 
@@ -157,8 +165,10 @@ connections are not limited. Long streams are not tested.
 - Releases are built without write access to the repository, and actions are pinned
   to exact versions.
 
-## Updates: built
+## Updates: usable
 
+- Checked on 2026-12-25: an installed older version found 0.1.0-alpha.6, installed it
+  with *Update now* and started again within seconds, with the same settings.
 - `src/app/update.rs` reads the list of versions from GitHub with WinHTTP and offers
   newer ones. The installer must have a valid Ed25519 signature (minisign format) with
   its own file name, so an older or foreign file is refused.
@@ -168,7 +178,8 @@ connections are not limited. Long streams are not tested.
 
 ## Next
 
-- Milestone 6: long-running tests, and lower processor and memory use with sensors.
+- Milestone 6: a run of several days with animations and texts. The program ran for 4
+  hours without warnings; the displays showed no texts during the measurements.
 
 ## Decisions
 

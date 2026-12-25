@@ -1,7 +1,9 @@
 //! The main window. It only exists while it is open, so a closed window costs
 //! no memory.
 
-use omni_lcd::config;
+use std::time::Duration;
+
+use omni_lcd::{config, system};
 use tauri::webview::Color;
 use tauri::{AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
@@ -21,6 +23,18 @@ pub fn open(app: &AppHandle, page: Option<&'static str>) {
                 "The window cannot be opened: {e}\n\nOmni LCD needs the Microsoft Edge WebView2 \
                  Runtime, which is part of Windows 11. The displays keep working."
             ));
+        }
+    });
+}
+
+/// Releases memory a little later, when everything has settled, unless the window is
+/// open.
+pub fn tidy_up(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(10));
+        if app.get_webview_window(LABEL).is_none() {
+            system::release_unused_memory();
         }
     });
 }
@@ -53,6 +67,7 @@ fn show(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
             app.state::<Panel>().closed();
+            tidy_up(&app);
         }
     });
     Ok(())
