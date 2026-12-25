@@ -87,6 +87,15 @@ browsers.
 - 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
   59.9 MB working set. This is over the 50 MB target.
 
+## Installer: usable
+
+- `installer/ttpal.iss` (Inno Setup 6), per user, no administrator rights. It asks
+  before it closes a running TTPal, has a box for starting with Windows, and keeps
+  the current choice on updates. Removal keeps settings and media unless asked.
+- `ttpal.exe --quit` ends the running instance normally and waits for it.
+- Checked by hand: answering No and Yes, closing a version without `--quit`,
+  updating, ticking and clearing the box, removal. Not signed.
+
 ## Next
 
 - Milestone 5: local API for other programs, for example live rendering.

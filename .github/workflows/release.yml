@@ -43,13 +43,8 @@ jobs:
 
       - name: Package
         run: |
-          name="ttpal-$TAG-windows-x64"
-          mkdir -p "dist/$name"
-          cp target/release/ttpal.exe target/release/ttpal-cli.exe README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
-          python scripts/third_party_licenses.py "dist/$name/THIRD_PARTY_LICENSES.txt"
-          cd dist
-          7z a "$name.zip" "$name"
-          sha256sum "$name.zip" > "$name.zip.sha256"
+          command -v iscc || [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+          bash scripts/package.sh
 
       - name: Publish
         env:
@@ -57,4 +52,4 @@ jobs:
         run: |
           # Versions such as 0.1.0-alpha.1 are marked as pre-releases.
           case "$TAG" in *-*) kind=--prerelease ;; *) kind= ;; esac
-          gh release create "$TAG" dist/*.zip dist/*.sha256 --verify-tag --generate-notes --title "TTPal $TAG" $kind
+          gh release create "$TAG" dist/*.exe dist/*.zip dist/*.sha256 --verify-tag --generate-notes --title "TTPal $TAG" $kind

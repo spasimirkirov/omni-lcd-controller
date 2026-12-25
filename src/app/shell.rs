@@ -1,10 +1,14 @@
 //! Single instance handling, events and small Windows helpers.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 
-use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0,
+};
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, WaitForSingleObject,
+    CreateEventW, EVENT_MODIFY_STATE, GetCurrentThreadId, INFINITE, OpenEventW, SetEvent,
+    WaitForSingleObject,
 };
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -13,6 +17,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 pub const BACKGROUND_ARG: &str = "--background";
+/// Ends the running instance; used by the installer.
+pub const QUIT_ARG: &str = "--quit";
+
+/// Exists while TTPal runs. The installer looks for this name too.
+const OPEN_EVENT: &str = "Local\\TTPal.Open";
+const EXIT_EVENT: &str = "Local\\TTPal.Exit";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -111,7 +121,7 @@ unsafe impl Send for Instance {}
 impl Instance {
     /// Returns `None` after asking the running instance to open the panel.
     pub fn acquire() -> Option<Self> {
-        let name: Vec<u16> = "Local\\TTPal.Open\0".encode_utf16().collect();
+        let name = event_name(OPEN_EVENT);
         // SAFETY: `name` is NUL-terminated; default security is fine.
         unsafe {
             let event = CreateEventW(std::ptr::null(), 0, 0, name.as_ptr());
@@ -126,6 +136,22 @@ impl Instance {
 
     /// Forwards requests from later starts.
     pub fn notify(self, shell: Shell) -> std::io::Result<()> {
+        let name = event_name(EXIT_EVENT);
+        // SAFETY: `name` is NUL-terminated; default security is fine.
+        let exit = Self(unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) });
+        if exit.0.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let exiting = shell.clone();
+        std::thread::Builder::new()
+            .name("exit request".into())
+            .spawn(move || {
+                let exit = exit;
+                // SAFETY: the handle stays open for the life of the process.
+                if unsafe { WaitForSingleObject(exit.0, INFINITE) } == WAIT_OBJECT_0 {
+                    exiting.send(Event::Exit);
+                }
+            })?;
         std::thread::Builder::new()
             .name("instance".into())
             .spawn(move || {
@@ -137,4 +163,46 @@ impl Instance {
             })?;
         Ok(())
     }
+}
+
+fn event_name(name: &str) -> Vec<u16> {
+    name.encode_utf16().chain(Some(0)).collect()
+}
+
+/// Sets a named event; `false` when it does not exist.
+fn signal(name: &str) -> bool {
+    let name = event_name(name);
+    // SAFETY: `name` is NUL-terminated and the handle is closed once.
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+        if event.is_null() {
+            return false;
+        }
+        SetEvent(event);
+        CloseHandle(event);
+    }
+    true
+}
+
+fn running() -> bool {
+    let name = event_name(OPEN_EVENT);
+    // SAFETY: as in `signal`.
+    unsafe {
+        let event = OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr());
+        !event.is_null() && CloseHandle(event) != 0
+    }
+}
+
+/// Asks the running instance to exit and waits for it. Returns `false` when it
+/// is still running after `timeout`.
+pub fn quit_running(timeout: Duration) -> bool {
+    let deadline = Instant::now() + timeout;
+    signal(EXIT_EVENT);
+    while running() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    true
 }

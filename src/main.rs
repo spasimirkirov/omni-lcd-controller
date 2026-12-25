@@ -4,7 +4,9 @@
 
 mod app;
 
+use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use app::library::Library;
 use app::panel::Panel;
@@ -13,10 +15,18 @@ use app::{logging, tray};
 use ttpal::config;
 use ttpal::controller::Controller;
 
-fn main() {
+fn main() -> ExitCode {
+    if std::env::args().any(|a| a == shell::QUIT_ARG) {
+        let ended = shell::quit_running(Duration::from_secs(10));
+        return if ended {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        };
+    }
     // A second start only opens the panel of the first instance.
     let Some(instance) = Instance::acquire() else {
-        return;
+        return ExitCode::SUCCESS;
     };
     let directory = config::data_dir();
     logging::start(&directory.join("logs"));
@@ -26,6 +36,7 @@ fn main() {
         shell::error_box(&format!("{e:#}"));
     }
     log::info!("TTPal stopped");
+    ExitCode::SUCCESS
 }
 
 fn run(instance: Instance, directory: &std::path::Path) -> anyhow::Result<()> {

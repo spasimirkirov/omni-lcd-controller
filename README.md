@@ -53,18 +53,21 @@ displays are not supported yet.
 
 ## Install
 
-1. Download the ZIP file from the **Releases** page and unpack it anywhere.
+1. Download `ttpal-...-setup.exe` from the **Releases** page and start it. It can
+   also set TTPal to start with Windows. If TTPal is running, the installer asks
+   before it closes it.
 2. Close TT RGB PLUS. Both programs cannot control the same displays at once.
-3. Start `ttpal.exe`. The control panel opens in your browser.
+3. Start TTPal. The control panel opens in your browser.
 4. Choose a display, add a file and press **Apply and save**.
 
-There is nothing to install: no driver and no administrator rights. The program is
-not signed, so Windows may show a warning at the first start. Compare the
+No driver and no administrator rights are needed. To use TTPal without installing
+it, unpack the ZIP file anywhere and start `ttpal.exe`. The program is not signed, so Windows may show a warning at the first start. Compare the
 SHA-256 checksum on the release page if you want to be sure about the file.
 
-Settings and media are stored in `%LOCALAPPDATA%\TTPal`. To remove TTPal, turn off
-*Launch with Windows* in its settings, exit it from the tray icon, and delete the
-program and that folder.
+Settings and media are stored in `%LOCALAPPDATA%\TTPal`. Remove TTPal in the Windows
+settings under *Installed apps*; it asks whether to delete that folder too. For the
+ZIP version, turn off *Launch with Windows*, exit TTPal from its tray icon, and
+delete the program and the folder.
 
 ## Technology
 
@@ -108,7 +111,9 @@ git push origin v0.1.0
 ```
 
 GitHub Actions then tests and builds that version, and publishes a release with
-the ZIP file and its checksum.
+the installer, the ZIP file and their checksums. `scripts/package.sh` creates the
+same files on your computer; it needs Git Bash, Python and
+[Inno Setup 6](https://jrsoftware.org/isinfo.php).
 
 ## Limitations
 
