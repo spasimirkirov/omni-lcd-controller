@@ -33,8 +33,11 @@ more, but only while it is open. Without sensor values TTPal needs less: see
 - **PNG, JPEG, BMP, GIF and WebP**, a different one on every display.
 - **Crop and position**: fit, fill, stretch, nine positions, or drag and zoom in
   the preview. Turn, mirror and set the background color.
-- **Text and sensors** over the picture, with free position, size, color, outline,
-  shadow and background.
+- **Sensors over the picture** in ready-made arrangements: the whole display, rows,
+  columns, quarters or diagonals. Choose the value and color of every section, the
+  text size, and numbers, bars or dials. Everything is fitted for you, also on the
+  round display.
+- **Changes show on the display at once**, and *Undo* takes them back.
 - **Upside down or sideways displays**: tell TTPal how each one is mounted.
 - **Live pictures from other programs**, for example a Three.js scene on the CPU
   cooler, through a [local API](docs/API.md). Off until you turn it on.
@@ -61,7 +64,8 @@ displays are not supported yet.
    before it closes it.
 2. Close TT RGB PLUS. Both programs cannot control the same displays at once.
 3. Start TTPal. Close the window whenever you like; the displays keep running.
-4. Choose a display, add a file and press **Apply and save**.
+4. Choose a display, then an arrangement of sensors and a picture. Changes show at
+   once and are saved by themselves.
 
 No driver and no administrator rights are needed. To use TTPal without installing
 it, unpack the ZIP file anywhere and start `ttpal.exe`. The program is not signed, so Windows may show a warning at the first start. Compare the

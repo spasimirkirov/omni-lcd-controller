@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::media::RenderOptions;
 use crate::media::transform::{Rotation, Transform};
@@ -52,7 +53,7 @@ pub struct Profile {
     pub max_fps: u32,
     /// `None` leaves the display's own brightness alone.
     pub brightness: Option<u8>,
-    pub overlays: Vec<Overlay>,
+    pub overlay: Overlay,
 }
 
 impl Default for Profile {
@@ -65,18 +66,18 @@ impl Default for Profile {
             speed: 1.0,
             max_fps: 30,
             brightness: None,
-            overlays: Vec::new(),
+            overlay: Overlay::default(),
         }
     }
 }
 
 impl Profile {
     pub fn media(&self, orientation: Rotation, cache_mb: u32) -> Option<Media> {
-        if self.media.is_none() && self.overlays.is_empty() {
+        if self.media.is_none() && self.overlay.is_empty() {
             return None;
         }
-        // Frames under overlays are encoded twice, so the first pass keeps more.
-        let quality = if self.overlays.is_empty() {
+        // Frames under sensor values are encoded twice, so the first pass keeps more.
+        let quality = if self.overlay.is_empty() {
             self.quality
         } else {
             self.quality.max(BACKGROUND_QUALITY)
@@ -190,7 +191,12 @@ impl Config {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
             result => result,
         };
-        let problem = match bytes.map(|bytes| serde_json::from_slice::<Self>(&bytes)) {
+        let parse = |bytes: Vec<u8>| {
+            let mut json = serde_json::from_slice(&bytes)?;
+            convert_texts(&mut json);
+            serde_json::from_value::<Self>(json)
+        };
+        let problem = match bytes.map(parse) {
             Ok(Ok(config)) if config.schema_version == SCHEMA_VERSION => return (config, None),
             Ok(Ok(config)) => format!("unknown version {}", config.schema_version),
             Ok(Err(e)) => e.to_string(),
@@ -214,6 +220,40 @@ impl Config {
     }
 }
 
+/// Versions up to 0.1.0-alpha.3 kept a list of freely placed texts. Their sensors
+/// and colors move to the closest arrangement; plain texts are dropped.
+fn convert_texts(config: &mut Value) {
+    let devices = config.get_mut("devices").and_then(Value::as_object_mut);
+    for (id, device) in devices.into_iter().flatten() {
+        let Some(profile) = device.get_mut("profile").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        let Some(Value::Array(texts)) = profile.remove("overlays") else {
+            continue;
+        };
+        let sections: Vec<_> = texts
+            .iter()
+            .filter(|t| t["sensor"].is_string())
+            .take(4)
+            .map(|t| json!({"sensor": t["sensor"], "color": t["color"]}))
+            .collect();
+        let wide = id.starts_with("233d");
+        let layout = match (sections.len(), wide) {
+            (0, _) => continue,
+            (1, _) => "whole",
+            (2, true) => "columns2",
+            (3, true) => "columns3",
+            (_, true) => "columns4",
+            (2, false) => "rows2",
+            (3, false) => "rows3",
+            (_, false) => "grid",
+        };
+        profile
+            .entry("overlay")
+            .or_insert_with(|| json!({"layout": layout, "sections": sections}));
+    }
+}
+
 /// Readers see either the old or the new content, even after a crash.
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -233,6 +273,8 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use crate::media::transform::{Rotation, Scaling};
+    use crate::overlay::Layout;
+    use crate::sensors::Sensor;
 
     struct TempDir(PathBuf);
 
@@ -291,6 +333,29 @@ mod tests {
         assert_eq!(config.settings.cache_mb, 4);
         assert!(config.settings.open_panel);
         assert_eq!(config.devices["a"], DeviceConfig::default());
+    }
+
+    #[test]
+    fn old_texts_become_sections() {
+        let dir = TempDir::new("texts");
+        let path = dir.0.join("config.json");
+        let text =
+            |sensor: &str| format!(r#"{{"text":"x","sensor":{sensor},"color":[1,2,3],"x":0.5}}"#);
+        let list = [text("\"gpu_load\""), text("null"), text("\"cpu_load\"")].join(",");
+        let profile = format!(r#"{{"profile":{{"max_fps":20,"overlays":[{list}]}}}}"#);
+        let json = format!(
+            r#"{{"schema_version":1,"devices":{{"233c-a":{profile},"233d-a":{profile}}}}}"#
+        );
+        fs::write(&path, json).unwrap();
+        let (config, notice) = Config::load(&path);
+        assert_eq!(notice, None);
+        for (id, layout) in [("233c-a", Layout::Rows2), ("233d-a", Layout::Columns2)] {
+            let profile = &config.devices[id].profile;
+            assert_eq!((profile.max_fps, profile.overlay.layout), (20, layout));
+            let sensors: Vec<_> = profile.overlay.sections.iter().map(|s| s.sensor).collect();
+            assert_eq!(sensors, [Some(Sensor::GpuLoad), Some(Sensor::CpuLoad)]);
+            assert_eq!(profile.overlay.sections[0].color, [1, 2, 3]);
+        }
     }
 
     #[test]

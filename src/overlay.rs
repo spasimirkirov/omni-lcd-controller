@@ -1,4 +1,4 @@
-//! Text and sensor values drawn over the picture.
+//! Sensor values drawn over the picture, in ready-made arrangements.
 
 use std::sync::OnceLock;
 
@@ -6,93 +6,198 @@ use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
 use image::{RgbImage, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
+use crate::devices::DisplayShape;
 use crate::media::transform::Rotation;
 use crate::sensors::{Sensor, Sensors};
 
-const MAX_OVERLAYS: usize = 16;
-const MAX_CHARS: usize = 80;
+/// How the display is divided, always as the viewer sees it. Sections count from
+/// the top, then from the left; those of `Cross` go clockwise from the top.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Layout {
+    #[default]
+    Off,
+    Whole,
+    Rows2,
+    Rows3,
+    Rows4,
+    Columns2,
+    Columns3,
+    Columns4,
+    Grid,
+    /// Split along `/`.
+    DiagonalUp,
+    /// Split along `\`.
+    DiagonalDown,
+    /// Split along both diagonals.
+    Cross,
+}
+
+impl Layout {
+    fn sections(self) -> usize {
+        match self {
+            Self::Off => 0,
+            Self::Whole => 1,
+            Self::Rows2 | Self::Columns2 | Self::DiagonalUp | Self::DiagonalDown => 2,
+            Self::Rows3 | Self::Columns3 => 3,
+            Self::Rows4 | Self::Columns4 | Self::Grid | Self::Cross => 4,
+        }
+    }
+
+    /// The section at a point and the distance in pixels to the next one.
+    fn locate(self, x: f32, y: f32, width: f32, height: f32) -> (usize, f32) {
+        let count = self.sections();
+        let strip = |position: f32, length: f32| {
+            let part = length / count as f32;
+            let index = ((position / part).max(0.0) as usize).min(count - 1);
+            let start = index as f32 * part;
+            let before = if index > 0 {
+                position - start
+            } else {
+                f32::MAX
+            };
+            let after = if index + 1 < count {
+                start + part - position
+            } else {
+                f32::MAX
+            };
+            (index, before.min(after))
+        };
+        // Signed distances to the lines / and \.
+        let length = width.hypot(height);
+        let up = (x * height + y * width - width * height) / length;
+        let down = (x * height - y * width) / length;
+        match self {
+            Self::Off | Self::Whole => (0, f32::MAX),
+            Self::Rows2 | Self::Rows3 | Self::Rows4 => strip(y, height),
+            Self::Columns2 | Self::Columns3 | Self::Columns4 => strip(x, width),
+            Self::Grid => {
+                let (dx, dy) = (x - width / 2.0, y - height / 2.0);
+                let index = usize::from(dy >= 0.0) * 2 + usize::from(dx >= 0.0);
+                (index, dx.abs().min(dy.abs()))
+            }
+            Self::DiagonalUp => (usize::from(up >= 0.0), up.abs()),
+            Self::DiagonalDown => (usize::from(down < 0.0), down.abs()),
+            Self::Cross => {
+                let index = match (down >= 0.0, up >= 0.0) {
+                    (true, false) => 0,
+                    (true, true) => 1,
+                    (false, true) => 2,
+                    (false, false) => 3,
+                };
+                (index, up.abs().min(down.abs()))
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Align {
-    Left,
+pub enum Style {
     #[default]
-    Center,
-    Right,
+    Number,
+    Bar,
+    Ring,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Section {
+    /// `None` leaves the section empty.
+    pub sensor: Option<Sensor>,
+    pub color: [u8; 3],
+}
+
+impl Default for Section {
+    fn default() -> Self {
+        Self {
+            sensor: None,
+            color: [255; 3],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Overlay {
-    /// Shown before the value, or alone without a sensor.
-    pub text: String,
-    pub sensor: Option<Sensor>,
-    pub show_unit: bool,
-    pub decimals: u8,
-    /// Anchor as a fraction of the visible display: 0,0 is the top left corner.
-    /// `y` is the middle of the text, `x` its middle or edge, depending on `align`.
-    pub x: f64,
-    pub y: f64,
-    pub align: Align,
-    /// Font size in display pixels.
-    pub size: f64,
-    pub color: [u8; 3],
-    pub bold: bool,
-    pub outline: bool,
-    pub shadow: bool,
-    pub background: [u8; 3],
-    /// 0 to 100 percent.
-    pub background_opacity: u8,
+    pub layout: Layout,
+    pub style: Style,
+    /// Percent of the largest size at which everything fits.
+    pub size: u8,
+    pub sections: Vec<Section>,
 }
 
 impl Default for Overlay {
     fn default() -> Self {
         Self {
-            text: String::new(),
-            sensor: None,
-            show_unit: true,
-            decimals: 0,
-            x: 0.5,
-            y: 0.5,
-            align: Align::Center,
-            size: 40.0,
-            color: [255; 3],
-            bold: true,
-            outline: true,
-            shadow: false,
-            background: [0; 3],
-            background_opacity: 0,
+            layout: Layout::Off,
+            style: Style::Number,
+            size: 85,
+            sections: Vec::new(),
         }
     }
 }
 
 impl Overlay {
-    fn content(&self, read: impl Fn(Sensor) -> Option<f32>) -> String {
-        let mut out: String = self.text.chars().take(MAX_CHARS).collect();
-        if let Some(sensor) = self.sensor {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            match read(sensor) {
-                Some(value) => {
-                    out += &format!("{value:.*}", usize::from(self.decimals.min(2)));
-                    if self.show_unit {
-                        out += sensor.unit();
-                    }
-                }
-                None => out += "N/A",
-            }
-        }
-        out
+    /// Whether there is anything to draw.
+    pub fn is_empty(&self) -> bool {
+        self.used().next().is_none()
+    }
+
+    fn used(&self) -> impl Iterator<Item = (usize, Sensor, [u8; 3])> {
+        let sections = self.sections.iter().take(self.layout.sections());
+        sections
+            .enumerate()
+            .filter_map(|(i, s)| Some((i, s.sensor?, s.color)))
     }
 }
 
-/// All overlays of one display, drawn once and redrawn only when a value or the
-/// layout changes.
+/// What is known about a sensor for drawing: its name, the widest usual number,
+/// decimals, and the end of its scale.
+fn traits(sensor: Sensor) -> (&'static str, &'static str, usize, Option<f32>) {
+    match sensor {
+        Sensor::CpuLoad => ("CPU", "100", 0, Some(100.0)),
+        Sensor::CoolantTemperature => ("WATER", "00", 0, Some(70.0)),
+        Sensor::GpuTemperature => ("GPU", "00", 0, Some(100.0)),
+        Sensor::GpuLoad => ("GPU", "100", 0, Some(100.0)),
+        Sensor::GpuMemory => ("VRAM", "00.0", 1, None),
+        Sensor::GpuPower => ("GPU", "000", 0, None),
+        Sensor::MemoryUsed => ("RAM", "00.0", 1, None),
+    }
+}
+
+/// One value, ready to draw.
+#[derive(Debug, Clone, PartialEq)]
+struct Reading {
+    number: String,
+    /// Filled part of the scale in percent; `None` if the end is not known.
+    percent: Option<u8>,
+}
+
+impl Reading {
+    fn new(sensor: Sensor, sensors: &Sensors) -> Self {
+        let (_, _, decimals, end) = traits(sensor);
+        let end = match sensor {
+            Sensor::GpuMemory => sensors.hardware().gpu_memory_total,
+            Sensor::MemoryUsed => sensors.hardware().memory_total,
+            _ => end,
+        };
+        let value = sensors.read(sensor);
+        Self {
+            number: value.map_or("N/A".into(), |v| format!("{v:.decimals$}")),
+            percent: end
+                .filter(|end| *end > 0.0)
+                .map(|end| (value.unwrap_or(0.0) / end * 100.0).clamp(0.0, 100.0) as u8),
+        }
+    }
+}
+
+/// The drawn values of one display, redrawn only when one of them or the
+/// arrangement changes.
 #[derive(Default)]
 pub struct Layer {
-    overlays: Vec<Overlay>,
-    contents: Vec<String>,
+    overlay: Overlay,
+    readings: Vec<Reading>,
     size: (u32, u32),
     orientation: Rotation,
     /// Turned like the frames for the hardware.
@@ -101,17 +206,16 @@ pub struct Layer {
 }
 
 impl Layer {
-    pub fn set(&mut self, mut overlays: Vec<Overlay>) {
-        overlays.truncate(MAX_OVERLAYS);
-        if overlays != self.overlays {
-            self.overlays = overlays;
-            self.contents.clear();
+    pub fn set(&mut self, overlay: Overlay) {
+        if overlay != self.overlay {
+            self.overlay = overlay;
+            self.pixels = None;
             self.version += 1;
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.overlays.is_empty()
+        self.overlay.is_empty()
     }
 
     /// Changes whenever the layer looks different.
@@ -120,30 +224,31 @@ impl Layer {
     }
 
     /// `size` is the display as the viewer sees it.
-    pub fn update(&mut self, sensors: &Sensors, size: (u32, u32), orientation: Rotation) {
-        if self.is_empty() {
-            self.pixels = None;
-            return;
-        }
-        let contents: Vec<_> = self
-            .overlays
-            .iter()
-            .map(|o| o.content(|s| sensors.read(s)))
+    pub fn update(
+        &mut self,
+        sensors: &Sensors,
+        size: (u32, u32),
+        shape: DisplayShape,
+        orientation: Rotation,
+    ) {
+        let readings: Vec<_> = self
+            .overlay
+            .used()
+            .map(|(_, sensor, _)| Reading::new(sensor, sensors))
             .collect();
-        if contents == self.contents && size == self.size && orientation == self.orientation {
+        let same = readings == self.readings && size == self.size;
+        if same && orientation == self.orientation && self.pixels.is_some() {
             return;
         }
         let mut pixels = RgbaImage::new(size.0, size.1);
-        for (overlay, content) in self.overlays.iter().zip(&contents) {
-            draw(&mut pixels, overlay, content);
-        }
+        draw(&mut pixels, shape, &self.overlay, &readings);
         self.pixels = Some(match orientation {
             Rotation::R0 => pixels,
             Rotation::R90 => image::imageops::rotate90(&pixels),
             Rotation::R180 => image::imageops::rotate180(&pixels),
             Rotation::R270 => image::imageops::rotate270(&pixels),
         });
-        (self.contents, self.size, self.orientation) = (contents, size, orientation);
+        (self.readings, self.size, self.orientation) = (readings, size, orientation);
         self.version += 1;
     }
 
@@ -168,11 +273,11 @@ impl Layer {
 }
 
 /// Segoe UI from Windows; loaded on first use.
-fn font(bold: bool) -> Option<&'static FontVec> {
-    static FONTS: [OnceLock<Option<FontVec>>; 2] = [OnceLock::new(), OnceLock::new()];
+fn font() -> Option<&'static FontVec> {
+    static FONT: OnceLock<Option<FontVec>> = OnceLock::new();
     let load = || {
         let windows = std::env::var_os("WINDIR")?;
-        let name = if bold { "segoeuib.ttf" } else { "segoeui.ttf" };
+        let name = "segoeuib.ttf";
         let path = std::path::Path::new(&windows).join("Fonts").join(name);
         let font = std::fs::read(path).ok().map(FontVec::try_from_vec);
         if !matches!(font, Some(Ok(_))) {
@@ -180,7 +285,7 @@ fn font(bold: bool) -> Option<&'static FontVec> {
         }
         font?.ok()
     };
-    FONTS[usize::from(bold)].get_or_init(load).as_ref()
+    FONT.get_or_init(load).as_ref()
 }
 
 /// Coverage values of a line of text, with free space around it.
@@ -188,6 +293,8 @@ struct Mask {
     width: i32,
     height: i32,
     margin: i32,
+    /// From the top of the mask to the line the letters stand on.
+    baseline: i32,
     values: Vec<f32>,
 }
 
@@ -211,6 +318,7 @@ impl Mask {
             width: x.ceil() as i32 + 2 * margin,
             height: font.height().ceil() as i32 + 2 * margin,
             margin,
+            baseline: font.ascent().round() as i32 + margin,
             values: Vec::new(),
         };
         mask.values = vec![0.0; (mask.width * mask.height) as usize];
@@ -267,49 +375,392 @@ impl Mask {
     }
 }
 
-fn draw(canvas: &mut RgbaImage, overlay: &Overlay, content: &str) {
-    let Some(font) = font(overlay.bold) else {
-        return;
-    };
-    if content.is_empty() {
-        return;
+/// The free area of one section.
+struct Area {
+    layout: Layout,
+    index: usize,
+    round: bool,
+    width: f32,
+    height: f32,
+    padding: f32,
+}
+
+impl Area {
+    fn contains(&self, x: f32, y: f32) -> bool {
+        let (index, distance) = self.layout.locate(x, y, self.width, self.height);
+        let edge = if self.round {
+            self.width / 2.0 - (x - self.width / 2.0).hypot(y - self.height / 2.0)
+        } else {
+            x.min(y).min(self.width - x).min(self.height - y)
+        };
+        index == self.index && distance >= self.padding && edge >= self.padding
     }
-    let size = overlay.size.clamp(6.0, 300.0) as f32;
-    let outline = if overlay.outline {
-        (size / 16.0).max(1.0)
-    } else {
-        0.0
+
+    /// Whether a block fits around a point. All areas are convex, so checking its
+    /// outline is enough.
+    fn fits(&self, block: &Block, size: f32, x: f32, y: f32) -> bool {
+        let (w, h) = (block.width * size / 2.0, block.height * size / 2.0);
+        if block.round {
+            return (0..16).all(|i| {
+                let (sin, cos) = (i as f32 * std::f32::consts::TAU / 16.0).sin_cos();
+                self.contains(x + w * cos, y + h * sin)
+            });
+        }
+        [(-w, -h), (w, -h), (-w, h), (w, h)]
+            .iter()
+            .all(|(dx, dy)| self.contains(x + dx, y + dy))
+    }
+
+    /// Evenly spread points that belong to the area.
+    fn points(&self) -> impl Iterator<Item = (f32, f32)> {
+        const STEPS: usize = 48;
+        (0..=STEPS * STEPS + 2 * STEPS)
+            .map(|i| {
+                let at = |i: usize| i as f32 / STEPS as f32;
+                (
+                    at(i % (STEPS + 1)) * self.width,
+                    at(i / (STEPS + 1)) * self.height,
+                )
+            })
+            .filter(|(x, y)| self.contains(*x, *y))
+    }
+
+    fn largest(&self, block: &Block) -> f32 {
+        let mut best = 0.0;
+        for (x, y) in self.points() {
+            if !self.fits(block, best + 0.5, x, y) {
+                continue;
+            }
+            let (mut low, mut high) = (best + 0.5, self.height.max(self.width));
+            while high - low > 0.25 {
+                let middle = f32::midpoint(low, high);
+                if self.fits(block, middle, x, y) {
+                    low = middle;
+                } else {
+                    high = middle;
+                }
+            }
+            best = low;
+        }
+        best
+    }
+
+    /// The place closest to the middle of the area where the block fits.
+    fn place(&self, block: &Block, size: f32) -> Option<(f32, f32)> {
+        let (mut sum, mut count) = ((0.0, 0.0), 0.0);
+        for (x, y) in self.points() {
+            sum = (sum.0 + x, sum.1 + y);
+            count += 1.0;
+        }
+        let middle = (sum.0 / count, sum.1 / count);
+        if self.fits(block, size, middle.0, middle.1) {
+            return Some(middle);
+        }
+        let away = |(x, y): &(f32, f32)| (x - middle.0).hypot(y - middle.1);
+        self.points()
+            .filter(|(x, y)| self.fits(block, size, *x, *y))
+            .min_by(|a, b| away(a).total_cmp(&away(b)))
+    }
+}
+
+// Sizes as parts of the font size of the number.
+const LABEL: f32 = 0.42;
+const SIDE_LABEL: f32 = 0.6;
+const UNIT: f32 = 0.5;
+/// Height of digits and capital letters.
+const CAPITAL: f32 = 0.72;
+const GAP: f32 = 0.2;
+const BAR: f32 = 0.16;
+const BAR_WIDTH: f32 = 2.4;
+const RING: f32 = 0.2;
+/// Smallest useful font size in pixels.
+const READABLE: f32 = 20.0;
+
+/// A name with its number, measured with the font size 1. The space is reserved for the
+/// widest usual number, so nothing jumps when the value changes.
+struct Block {
+    /// The name stands left of the number instead of above it.
+    side: bool,
+    bar: bool,
+    round: bool,
+    width: f32,
+    height: f32,
+}
+
+impl Block {
+    fn new(font: &FontVec, sensor: Sensor, style: Style, side: bool) -> Self {
+        let (label, widest, ..) = traits(sensor);
+        // Without a known scale there is nothing to fill.
+        let scale = sensor != Sensor::GpuPower;
+        let number = text_width(font, widest) + text_width(font, sensor.unit().trim()) * UNIT;
+        let mut block = Self {
+            side,
+            bar: style == Style::Bar && scale,
+            round: style == Style::Ring && scale,
+            width: number.max(text_width(font, label) * LABEL),
+            height: CAPITAL * (1.0 + LABEL) + GAP,
+        };
+        if side {
+            block.width = number + GAP + text_width(font, label) * SIDE_LABEL;
+            block.height = CAPITAL;
+        }
+        if block.bar {
+            block.width = block.width.max(BAR_WIDTH);
+            block.height += GAP + BAR;
+        }
+        if block.round {
+            let side = block.width.hypot(block.height) + 2.0 * RING;
+            (block.width, block.height) = (side, side);
+        }
+        block
+    }
+}
+
+/// Width of a text with the font size 1.
+fn text_width(font: &FontVec, text: &str) -> f32 {
+    let em = font.units_per_em().unwrap_or(1000.0);
+    text.chars()
+        .map(|c| font.h_advance_unscaled(font.glyph_id(c)) / em)
+        .sum()
+}
+
+fn draw(canvas: &mut RgbaImage, shape: DisplayShape, overlay: &Overlay, readings: &[Reading]) {
+    let Some(font) = font() else {
+        return;
     };
-    let margin = outline.ceil() as i32 + 1;
-    let mask = Mask::new(font, size, content, margin);
+    let (width, height) = (canvas.width() as f32, canvas.height() as f32);
+    let used: Vec<_> = overlay
+        .used()
+        .map(|(index, sensor, color)| {
+            let area = Area {
+                layout: overlay.layout,
+                index,
+                round: shape == DisplayShape::Circle,
+                width,
+                height,
+                padding: width.min(height) * 0.04,
+            };
+            (area, sensor, color)
+        })
+        .collect();
 
-    let text_width = mask.width - 2 * margin;
-    let anchor = (overlay.x.clamp(-1.0, 2.0) * f64::from(canvas.width())).round() as i32;
-    let middle = (overlay.y.clamp(-1.0, 2.0) * f64::from(canvas.height())).round() as i32;
-    let left = match overlay.align {
-        Align::Left => anchor,
-        Align::Center => anchor - text_width / 2,
-        Align::Right => anchor - text_width,
-    } - mask.margin;
-    let top = middle - mask.height / 2;
+    let mut style = overlay.style;
+    let (largest, blocks) = loop {
+        let above = arrange(font, &used, style, false);
+        let beside = arrange(font, &used, style, true);
+        let best = match style != Style::Ring && beside.0 > above.0 {
+            true => beside,
+            false => above,
+        };
+        // In narrow sections a simpler style leaves more space for the number.
+        style = match style {
+            Style::Ring if best.0 < READABLE => Style::Bar,
+            Style::Bar if best.0 < READABLE => Style::Number,
+            _ => break best,
+        };
+    };
+    let size = (largest * f32::from(overlay.size.clamp(20, 100)) / 100.0)
+        .max(6.0)
+        .min(largest);
 
-    if overlay.background_opacity > 0 {
-        let opacity = f32::from(overlay.background_opacity.min(100)) / 100.0;
-        let pad = (size / 5.0) as i32;
-        for y in top + margin..top + mask.height - margin {
-            for x in left + margin - pad..left + mask.width - margin + pad {
-                put(canvas, x, y, overlay.background, opacity);
+    divide(canvas, overlay.layout);
+    for (((area, sensor, color), block), reading) in used.iter().zip(&blocks).zip(readings) {
+        if let Some(middle) = area.place(block, size) {
+            draw_block(
+                canvas,
+                font,
+                block,
+                size,
+                middle,
+                (*sensor, *color),
+                reading,
+            );
+        }
+    }
+}
+
+/// Measures all sections in one arrangement. They share one size, and also the size of
+/// their gauges, so the display looks even.
+fn arrange(
+    font: &FontVec,
+    used: &[(Area, Sensor, [u8; 3])],
+    style: Style,
+    side: bool,
+) -> (f32, Vec<Block>) {
+    let mut blocks: Vec<_> = used
+        .iter()
+        .map(|(_, sensor, _)| Block::new(font, *sensor, style, side))
+        .collect();
+    let gauge = |b: &Block| if b.bar || b.round { b.width } else { 0.0 };
+    let widest = blocks.iter().map(gauge).fold(0.0, f32::max);
+    for block in &mut blocks {
+        if block.bar || block.round {
+            block.width = widest;
+        }
+        if block.round {
+            block.height = widest;
+        }
+    }
+    let sizes = used.iter().zip(&blocks).map(|((a, ..), b)| a.largest(b));
+    (sizes.fold(f32::MAX, f32::min), blocks)
+}
+
+/// Thin lines between the sections.
+fn divide(canvas: &mut RgbaImage, layout: Layout) {
+    let (width, height) = canvas.dimensions();
+    let thickness = (width.min(height) as f32 / 320.0).max(0.5);
+    for (x, y, pixel) in canvas.enumerate_pixels_mut() {
+        let (_, distance) =
+            layout.locate(x as f32 + 0.5, y as f32 + 0.5, width as f32, height as f32);
+        let coverage = (thickness + 0.5 - distance).clamp(0.0, 1.0);
+        if coverage > 0.0 {
+            *pixel = Rgba([255, 255, 255, (coverage * 110.0) as u8]);
+        }
+    }
+}
+
+fn draw_block(
+    canvas: &mut RgbaImage,
+    font: &FontVec,
+    block: &Block,
+    size: f32,
+    (x, y): (f32, f32),
+    (sensor, color): (Sensor, [u8; 3]),
+    reading: &Reading,
+) {
+    const WHITE: [u8; 3] = [255; 3];
+    let part = reading.percent.map_or(0.0, |p| f32::from(p) / 100.0);
+    let (label, ..) = traits(sensor);
+    let unit = if reading.number == "N/A" {
+        ""
+    } else {
+        sensor.unit().trim()
+    };
+    let number = text_width(font, &reading.number) * size;
+    let value = number + text_width(font, unit) * UNIT * size;
+
+    // Heights of the text alone.
+    let mut text = CAPITAL * size;
+    if !block.side {
+        text += (CAPITAL * LABEL + GAP) * size;
+    }
+    let bar = if block.bar { (GAP + BAR) * size } else { 0.0 };
+    let top = y - (text + bar) / 2.0;
+    let baseline = top + text;
+    let left = if block.side {
+        let label_width = text_width(font, label) * SIDE_LABEL * size;
+        let left = x - (label_width + GAP * size + value) / 2.0;
+        write(
+            canvas,
+            font,
+            label,
+            SIDE_LABEL * size,
+            left,
+            baseline,
+            WHITE,
+        );
+        left + label_width + GAP * size
+    } else {
+        let label_width = text_width(font, label) * LABEL * size;
+        let line = top + CAPITAL * LABEL * size;
+        write(
+            canvas,
+            font,
+            label,
+            LABEL * size,
+            x - label_width / 2.0,
+            line,
+            WHITE,
+        );
+        x - value / 2.0
+    };
+    write(canvas, font, &reading.number, size, left, baseline, color);
+    write(
+        canvas,
+        font,
+        unit,
+        UNIT * size,
+        left + number,
+        baseline,
+        color,
+    );
+
+    if block.bar {
+        let half = BAR * size / 2.0;
+        let line = baseline + GAP * size + half;
+        let reach = block.width * size / 2.0 - half;
+        // Distance to a line with round ends.
+        let distance = |px: f32, py: f32, from: f32, to: f32| {
+            (px - px.clamp(from, to)).hypot(py - line) - half
+        };
+        let end = x - reach + 2.0 * reach * part;
+        gauge(canvas, color, part > 0.0, |px, py| {
+            (
+                distance(px, py, x - reach, x + reach),
+                distance(px, py, x - reach, end),
+            )
+        });
+    }
+    if block.round {
+        // Three quarters of a circle, open at the bottom.
+        const HALF: f32 = std::f32::consts::PI * 0.75;
+        let thickness = RING * size / 4.0;
+        let radius = block.width * size / 2.0 - thickness;
+        let arc = |px: f32, py: f32, to: f32| {
+            let (dx, dy) = (px - x, py - y);
+            // 0 points up, positive is clockwise.
+            let angle = dx.atan2(-dy).clamp(-HALF, to);
+            let (sin, cos) = angle.sin_cos();
+            // Beyond an end, the nearer end counts.
+            let near = |a: f32| (dx - radius * a.sin()).hypot(dy + radius * a.cos());
+            let direct = (dx - radius * sin).hypot(dy + radius * cos);
+            direct.min(near(-HALF)).min(near(to)) - thickness
+        };
+        gauge(canvas, color, part > 0.0, |px, py| {
+            (arc(px, py, HALF), arc(px, py, HALF * (2.0 * part - 1.0)))
+        });
+    }
+}
+
+/// Paints a dark track and its filled part. `shape` returns the distances of a
+/// point to both; negative means inside.
+fn gauge(
+    canvas: &mut RgbaImage,
+    color: [u8; 3],
+    filled: bool,
+    shape: impl Fn(f32, f32) -> (f32, f32),
+) {
+    for y in 0..canvas.height() as i32 {
+        for x in 0..canvas.width() as i32 {
+            let (track, fill) = shape(x as f32 + 0.5, y as f32 + 0.5);
+            put(canvas, x, y, [0; 3], (1.5 - track).clamp(0.0, 1.0) * 0.6);
+            put(canvas, x, y, [255; 3], (0.5 - track).clamp(0.0, 1.0) * 0.2);
+            if filled {
+                put(canvas, x, y, color, (0.5 - fill).clamp(0.0, 1.0));
             }
         }
     }
-    if overlay.shadow {
-        let offset = (size / 14.0).max(1.0) as i32;
-        mask.paint(canvas, left + offset, top + offset, [0; 3], 0.6);
+}
+
+/// Writes with a dark outline, so the text stays readable on any picture.
+fn write(
+    canvas: &mut RgbaImage,
+    font: &FontVec,
+    text: &str,
+    size: f32,
+    left: f32,
+    baseline: f32,
+    color: [u8; 3],
+) {
+    if text.is_empty() {
+        return;
     }
-    if overlay.outline {
-        mask.grown(outline).paint(canvas, left, top, [0; 3], 1.0);
-    }
-    mask.paint(canvas, left, top, overlay.color, 1.0);
+    let outline = (size / 18.0).max(1.0);
+    let mask = Mask::new(font, size, text, outline.ceil() as i32 + 1);
+    let left = left.round() as i32 - mask.margin;
+    let top = baseline.round() as i32 - mask.baseline;
+    mask.grown(outline).paint(canvas, left, top, [0; 3], 0.85);
+    mask.paint(canvas, left, top, color, 1.0);
 }
 
 /// Puts a colour over a pixel that may itself be transparent.
@@ -336,82 +787,159 @@ fn put(canvas: &mut RgbaImage, x: i32, y: i32, color: [u8; 3], opacity: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::Rgb;
 
-    fn overlay() -> Overlay {
+    const LAYOUTS: [Layout; 11] = [
+        Layout::Whole,
+        Layout::Rows2,
+        Layout::Rows3,
+        Layout::Rows4,
+        Layout::Columns2,
+        Layout::Columns3,
+        Layout::Columns4,
+        Layout::Grid,
+        Layout::DiagonalUp,
+        Layout::DiagonalDown,
+        Layout::Cross,
+    ];
+    const DISPLAYS: [(u32, u32, DisplayShape); 3] = [
+        (480, 480, DisplayShape::Circle),
+        (480, 128, DisplayShape::Rectangle),
+        (128, 480, DisplayShape::Rectangle),
+    ];
+
+    fn overlay(layout: Layout, style: Style) -> Overlay {
+        let section = |sensor, color| Section {
+            sensor: Some(sensor),
+            color,
+        };
         Overlay {
-            text: "GPU".into(),
-            color: [255, 0, 0],
-            outline: false,
-            ..Default::default()
+            layout,
+            style,
+            size: 100,
+            sections: vec![
+                section(Sensor::GpuTemperature, [255, 0, 0]),
+                section(Sensor::CpuLoad, [0, 255, 0]),
+                section(Sensor::MemoryUsed, [0, 0, 255]),
+                section(Sensor::CoolantTemperature, [255, 255, 0]),
+            ],
         }
     }
 
-    /// The box around all visible pixels: left, top, right, bottom.
-    fn bounds(canvas: &RgbaImage) -> Option<[u32; 4]> {
-        let visible = canvas.enumerate_pixels().filter(|(_, _, p)| p[3] > 0);
-        visible.fold(None, |b, (x, y, _)| {
-            let [l, t, r, d] = b.unwrap_or([x, y, x, y]);
-            Some([l.min(x), t.min(y), r.max(x), d.max(y)])
-        })
+    fn readings(overlay: &Overlay) -> Vec<Reading> {
+        let reading = |(_, sensor, _)| Reading {
+            number: traits(sensor).1.replace('0', "8"),
+            percent: Some(60),
+        };
+        overlay.used().map(reading).collect()
     }
 
     #[test]
-    fn content_formats_values() {
-        let mut o = Overlay {
-            sensor: Some(Sensor::GpuTemperature),
-            ..overlay()
-        };
-        assert_eq!(o.content(|_| Some(54.6)), "GPU 55°C");
-        assert_eq!(o.content(|_| None), "GPU N/A");
-        o.text.clear();
-        (o.show_unit, o.decimals) = (false, 1);
-        assert_eq!(o.content(|_| Some(54.61)), "54.6");
-        assert_eq!(overlay().content(|_| None), "GPU");
+    fn every_value_stays_in_its_section() {
+        for (width, height, shape) in DISPLAYS {
+            for layout in LAYOUTS {
+                // Too narrow to read; the page does not offer these.
+                if width < 200 && matches!(layout, Layout::Columns3 | Layout::Columns4) {
+                    continue;
+                }
+                for style in [Style::Number, Style::Bar, Style::Ring] {
+                    let all = overlay(layout, style);
+                    for index in 0..layout.sections() {
+                        let mut one = all.clone();
+                        for (i, section) in one.sections.iter_mut().enumerate() {
+                            section.sensor = section.sensor.filter(|_| i == index);
+                        }
+                        let mut canvas = RgbaImage::new(width, height);
+                        draw(&mut canvas, shape, &one, &readings(&one));
+                        let color = one.sections[index].color;
+                        let mut seen = 0;
+                        for (x, y, p) in canvas.enumerate_pixels() {
+                            if p[3] < 255 || p.0[..3] != color {
+                                continue;
+                            }
+                            seen += 1;
+                            let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+                            let (w, h) = (width as f32, height as f32);
+                            let place = layout.locate(x, y, w, h).0;
+                            assert_eq!(place, index, "{layout:?} {style:?} {width}x{height}");
+                            if shape == DisplayShape::Circle {
+                                assert!((x - w / 2.0).hypot(y - h / 2.0) < w / 2.0);
+                            }
+                        }
+                        assert!(seen > 20, "{layout:?} {style:?} {width}x{height} {index}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
-    fn position_alignment_and_size() {
-        let place = |change: fn(&mut Overlay)| {
-            let mut canvas = RgbaImage::new(480, 128);
-            let mut o = overlay();
-            change(&mut o);
-            draw(&mut canvas, &o, "GPU");
-            bounds(&canvas)
+    fn size_changes_the_text() {
+        let count = |size| {
+            let mut canvas = RgbaImage::new(480, 480);
+            let mut o = overlay(Layout::Whole, Style::Number);
+            o.size = size;
+            draw(&mut canvas, DisplayShape::Circle, &o, &readings(&o));
+            canvas.pixels().filter(|p| p[3] > 200).count()
         };
-        let [l, t, r, b] = place(|_| {}).unwrap();
-        assert!((l + r).abs_diff(480) < 8 && (t + b).abs_diff(128) < 16);
-        let left = place(|o| (o.x, o.align) = (0.0, Align::Left)).unwrap();
-        assert!(left[0] < 8);
-        let right = place(|o| (o.x, o.align) = (1.0, Align::Right)).unwrap();
-        assert!(right[2] > 470);
-        let large = place(|o| o.size = 80.0).unwrap();
-        assert!(large[2] - large[0] > (r - l) * 19 / 10);
-        assert_eq!(place(|o| o.x = 2.0), None);
+        assert!(count(100) > 3 * count(50));
     }
 
     #[test]
     fn layer_redraws_only_on_change_and_follows_the_mounting() {
         let sensors = Sensors::start().unwrap();
         let mut layer = Layer::default();
-        layer.set(vec![Overlay {
-            y: 0.2,
-            sensor: Some(Sensor::CoolantTemperature),
-            ..overlay()
-        }]);
-        layer.update(&sensors, (480, 480), Rotation::R180);
-        let version = layer.version();
-        layer.update(&sensors, (480, 480), Rotation::R180);
-        assert_eq!(layer.version(), version);
+        assert!(layer.is_empty());
+        let mut o = overlay(Layout::Rows2, Style::Number);
+        o.sections[0].sensor = Some(Sensor::CoolantTemperature);
+        o.sections[1].sensor = None;
+        layer.set(o);
+        let update = |layer: &mut Layer| {
+            layer.update(&sensors, (480, 480), DisplayShape::Circle, Rotation::R180);
+            layer.version()
+        };
+        let version = update(&mut layer);
+        assert_eq!(update(&mut layer), version);
         sensors.publish(Sensor::CoolantTemperature, 31.0);
-        layer.update(&sensors, (480, 480), Rotation::R180);
-        assert_ne!(layer.version(), version);
-        // Near the top for the viewer means near the bottom of the hardware.
+        assert_ne!(update(&mut layer), version);
+        // The upper section for the viewer is the lower half of the hardware.
         let mut picture = RgbImage::new(480, 480);
         layer.blend_onto(&mut picture);
         let red = |rows: std::ops::Range<u32>| {
             rows.flat_map(|y| (0..480).map(move |x| (x, y)))
-                .any(|(x, y)| picture.get_pixel(x, y)[0] > 200)
+                .any(|(x, y)| picture.get_pixel(x, y).0 == [255, 0, 0])
         };
-        assert!(red(360..408) && !red(0..240));
+        assert!(red(245..480) && !red(0..235));
+    }
+
+    /// Writes all arrangements to a folder, to look at them:
+    /// `TTPAL_SAMPLES=folder cargo test samples -- --ignored`
+    #[test]
+    #[ignore = "writes pictures"]
+    fn samples() {
+        let folder = std::path::PathBuf::from(std::env::var_os("TTPAL_SAMPLES").unwrap());
+        for (width, height, shape) in DISPLAYS {
+            for style in [Style::Number, Style::Bar, Style::Ring] {
+                let mut sheet =
+                    RgbImage::from_pixel((width + 8) * 4, (height + 8) * 3, Rgb([60; 3]));
+                for (i, layout) in LAYOUTS.into_iter().enumerate() {
+                    let mut o = overlay(layout, style);
+                    o.size = 85;
+                    let mut canvas = RgbaImage::new(width, height);
+                    draw(&mut canvas, shape, &o, &readings(&o));
+                    let mut picture = RgbImage::from_pixel(width, height, Rgb([70, 40, 90]));
+                    Layer {
+                        pixels: Some(canvas),
+                        ..Layer::default()
+                    }
+                    .blend_onto(&mut picture);
+                    let (x, y) = (i as u32 % 4 * (width + 8), i as u32 / 4 * (height + 8));
+                    image::imageops::replace(&mut sheet, &picture, x.into(), y.into());
+                }
+                sheet
+                    .save(folder.join(format!("{width}x{height}-{style:?}.png")))
+                    .unwrap();
+            }
+        }
     }
 }

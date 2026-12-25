@@ -48,8 +48,8 @@ enum Command {
     MaxFps(u32),
     Brightness(Option<u8>),
     AutoReconnect(bool),
-    /// The overlays and the quality of the final frames.
-    Overlays(Vec<Overlay>, u8),
+    /// The sensor values and the quality of the final frames.
+    Overlay(Overlay, u8),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -162,8 +162,8 @@ impl Player {
     }
 
     /// Drawn over whatever is playing. `quality` is used for the result.
-    pub fn set_overlays(&self, overlays: Vec<Overlay>, quality: u8) {
-        self.send(Command::Overlays(overlays, quality));
+    pub fn set_overlay(&self, overlay: Overlay, quality: u8) {
+        self.send(Command::Overlay(overlay, quality));
     }
 
     /// Covers the media of the user, without overlays, until `None` follows.
@@ -470,8 +470,8 @@ impl Worker {
                     }
                 }
             }
-            Command::Overlays(overlays, quality) => {
-                self.layer.set(overlays);
+            Command::Overlay(overlay, quality) => {
+                self.layer.set(overlay);
                 self.quality = quality;
             }
             Command::AutoReconnect(enabled) => {
@@ -505,8 +505,12 @@ impl Worker {
         let orientation = playback.orientation;
         let overlays = playback.overlays && !self.layer.is_empty();
         if overlays {
-            self.layer
-                .update(&self.sensors, caps.visible_size(orientation), orientation);
+            self.layer.update(
+                &self.sensors,
+                caps.visible_size(orientation),
+                caps.shape,
+                orientation,
+            );
         }
         let layer = if overlays { self.layer.version() } else { 0 };
 
@@ -628,6 +632,7 @@ mod tests {
     use super::*;
     use crate::devices::{DisplayCapabilities, DriverError, FrameReceipt};
     use crate::media::tests::{CAPS, TempFile, gif};
+    use crate::overlay::{Layout, Section};
 
     #[derive(Default)]
     struct Log {
@@ -777,7 +782,7 @@ mod tests {
     }
 
     #[test]
-    fn overlays_update_a_still_picture_without_media() {
+    fn sensor_values_update_a_still_picture_without_media() {
         let log = Arc::new(Mutex::new(Log::default()));
         let fake = Fake {
             log: log.clone(),
@@ -786,11 +791,14 @@ mod tests {
         let sensors = Arc::new(Sensors::start().unwrap());
         let player = Player::spawn(Box::new(fake), 60, sensors.clone()).unwrap();
         let overlay = Overlay {
-            sensor: Some(Sensor::CoolantTemperature),
-            size: 12.0,
+            layout: Layout::Whole,
+            sections: vec![Section {
+                sensor: Some(Sensor::CoolantTemperature),
+                ..Default::default()
+            }],
             ..Default::default()
         };
-        player.set_overlays(vec![overlay], 85);
+        player.set_overlay(overlay, 85);
         player.play(Media {
             path: None,
             render: RenderOptions::default(),

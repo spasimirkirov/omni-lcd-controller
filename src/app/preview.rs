@@ -1,5 +1,5 @@
-//! Plays unsaved changes in the window instead of on the display, through the same
-//! worker, so the preview shows exactly what would be sent.
+//! Plays the profile of a display that is not connected, in the window only. It uses
+//! the same worker, so the preview shows exactly what would be sent.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,7 +65,7 @@ impl Preview {
                 self.player.set_max_fps(config.profile.max_fps);
                 self.player.set_speed(config.profile.speed);
                 self.player
-                    .set_overlays(config.profile.overlays.clone(), config.profile.quality);
+                    .set_overlay(config.profile.overlay.clone(), config.profile.quality);
             } else {
                 self.show(cache_mb);
             }
@@ -84,7 +84,7 @@ impl Preview {
         self.player.set_max_fps(profile.max_fps);
         self.player.set_speed(profile.speed);
         self.player
-            .set_overlays(profile.overlays.clone(), profile.quality);
+            .set_overlay(profile.overlay.clone(), profile.quality);
         match profile.media(*orientation, cache_mb) {
             Some(media) => self.player.play(media),
             None => self.player.stop(),

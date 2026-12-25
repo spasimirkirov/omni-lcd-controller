@@ -48,6 +48,8 @@ struct State {
     devices: Vec<Device>,
     leases: Leases,
     vendor_running: bool,
+    /// Whether `config` differs from the file.
+    unsaved: bool,
     /// Latest problem worth showing; the user can dismiss it.
     notice: Option<String>,
 }
@@ -74,6 +76,7 @@ impl Controller {
             devices: Vec::new(),
             leases: Leases::default(),
             vendor_running: false,
+            unsaved: false,
             notice,
         }));
         let (rescan, requests) = channel();
@@ -134,13 +137,32 @@ impl Controller {
         state.save();
     }
 
-    /// Saves the configuration and shows it.
+    /// Shows a configuration. `save_changes` must follow, but not after every step
+    /// of a slider.
     pub fn apply(&self, id: &str, config: DeviceConfig) {
         let mut state = lock(&self.state);
-        state.config.devices.insert(id.to_owned(), config);
-        state.save();
         state.end_guest(id);
-        state.show(id);
+        let cache = state.config.settings.cache_mb;
+        let media = |c: &DeviceConfig| c.profile.media(c.orientation, cache);
+        let same = media(&state.device_config(id)) == media(&config);
+        state.config.devices.insert(id.to_owned(), config);
+        state.unsaved = true;
+        let config = state.device_config(id);
+        state.with_player(id, |player| {
+            if same && player.status().playing {
+                // The animation goes on where it is.
+                state.adjust(player, &config);
+            } else {
+                state.configure(player, &config);
+            }
+        });
+    }
+
+    pub fn save_changes(&self) {
+        let mut state = lock(&self.state);
+        if state.unsaved {
+            state.save();
+        }
     }
 
     /// Shows the saved profile again.
@@ -297,6 +319,7 @@ impl State {
     }
 
     fn save(&mut self) {
+        self.unsaved = false;
         if let Err(e) = self.config.save(&self.path) {
             log::error!("cannot save settings: {e}");
             self.notice = Some(format!("Cannot save settings: {e}"));
@@ -329,16 +352,24 @@ impl State {
     }
 
     fn configure(&self, player: &Player, config: &DeviceConfig) {
+        self.adjust(player, config);
+        match config
+            .profile
+            .media(config.orientation, self.config.settings.cache_mb)
+        {
+            Some(media) => player.play(media),
+            None => player.stop(),
+        }
+    }
+
+    /// Changes everything but the media.
+    fn adjust(&self, player: &Player, config: &DeviceConfig) {
         let profile = &config.profile;
         player.set_auto_reconnect(self.config.settings.auto_reconnect);
         player.set_max_fps(profile.max_fps);
         player.set_speed(profile.speed);
         player.set_brightness(profile.brightness);
-        player.set_overlays(profile.overlays.clone(), profile.quality);
-        match profile.media(config.orientation, self.config.settings.cache_mb) {
-            Some(media) => player.play(media),
-            None => player.stop(),
-        }
+        player.set_overlay(profile.overlay.clone(), profile.quality);
     }
 
     /// Two programs writing to one LCD would mix their packets, so TTPal lets go

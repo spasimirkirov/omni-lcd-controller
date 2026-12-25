@@ -71,25 +71,31 @@ simulated display.
 - The window only exists while it is open. Closing it ends all WebView2 processes;
   while it is open they take several hundred MB.
 - `TTPAL_DATA_DIR` starts a separate copy with its own data, for tests.
-- Dashboard, display pages grouped by kind, live preview of unsaved changes,
+- Dashboard, display pages grouped by kind, live preview,
   cropping with the mouse, orientation per display, media library.
 
 Checked in the window: adding files, refusing broken ones, preview, texts, export,
 all pages, closing and reopening, refusing to open other sites. Checked with the
-same page in Chrome and both LCDs: cropping, dragging texts, applying, restoring
-after a restart. Applying, pausing
-and restoring from the Tauri window were checked on both LCDs too.
+same page in Chrome and both LCDs: cropping. Changing, pausing and restoring from the
+Tauri window were checked on both LCDs too.
 
 Not tested: start with Windows, unplugging a display, sleep and resume.
 
-## Milestone 4 - Sensors and text: usable
+## Milestone 4 - Sensors: usable
 
 - CPU load, memory, NVIDIA GPU (NVML) and coolant, read once per second and only
   while something shows them.
-- Text with free position, size, color, outline, shadow and background.
+- `src/overlay.rs`: 11 arrangements with up to 4 sections, as numbers, bars or
+  dials. The largest size that fits every section is computed, inside the circle on
+  the round display. Freely placed texts were removed at the owner's request; their
+  sensors and colors move to the closest arrangement.
+- Changes go to the display at once, without restarting the animation unless the
+  picture itself changes, and are saved shortly after the last one. Checked on both
+  LCDs, with undo. The preview for a display that is not connected is not tested.
 - CPU temperature is left out: it needs a kernel driver.
 - 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
-  59.9 MB working set. This is over the 50 MB target.
+  59.9 MB working set. With 4 dials and 4 bars instead of one text on each: 15.7% and
+  60.8 MB (20 s). This is over the 50 MB target.
 
 ## Milestone 5 - Local API: usable
 

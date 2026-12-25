@@ -18,7 +18,8 @@ function h(tag, props = {}, ...children) {
 
 let state = null;
 let page = location.hash.slice(1) || "dashboard"; // a page name or "device:<id>"
-let drafts = {}; // unsaved configurations by device ID
+let drafts = {}; // changes on their way to the display, by device ID
+const past = {}; // earlier configurations for "Undo", by device ID
 let errors = [];
 let refresh = () => {}; // updates the current page from `state`
 let rates = {};
@@ -53,6 +54,25 @@ const send = (cmd, data = {}) => {
   commands = commands.then(() => invoke("command", { command: { cmd, ...data } })).catch((e) => showError(String(e))).then(load).catch(console.error);
 };
 const load = async () => update(await invoke("state"));
+/** Shows the latest change on the display at once. While that takes time, newer changes
+    replace each other. The file is written after the last one. */
+const pushing = new Set();
+let saveTimer = 0;
+async function push(id) {
+  if (pushing.has(id)) return;
+  pushing.add(id);
+  while (drafts[id]) {
+    const config = drafts[id];
+    commands = commands.then(() => invoke("command", { command: { cmd: "apply", device: id, config } })).catch((e) => showError(String(e))).then(load).catch(console.error);
+    await commands;
+    if (drafts[id] === config) delete drafts[id];
+    await sleep(40);
+  }
+  pushing.delete(id);
+  refresh();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => send("save"), 600);
+}
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Repeats a task for the life of the window; each run waits for the last one. */
@@ -87,7 +107,6 @@ function watch() {
   const devices = document.hidden ? [] : device ? [device.id] : dashboard ? state?.devices.map((d) => d.id) ?? [] : [];
   watched = devices.join();
   send("watch", { devices, sensors: dashboard && !document.hidden });
-  if (devices.length && drafts[device?.id]) send("draft", { device: device.id, config: drafts[device.id] });
 }
 document.addEventListener("visibilitychange", watch);
 
@@ -100,7 +119,7 @@ function update(next) {
       const fps = Math.max(0, (device.sent - last.sent) * 1000 / (now - last.at));
       rates[device.id] = { at: now, sent: device.sent, fps };
     }
-    // A draft that matches the saved configuration is no longer one.
+    // The change has arrived.
     if (same(drafts[device.id], device.config)) delete drafts[device.id];
   }
   const cpu = state && now - state.at > 0 ? (next.cpu_ms - state.cpu_ms) / (now - state.at) * 100 : 0;
@@ -120,7 +139,7 @@ function open(next) {
   page = next;
   const device = currentDevice();
   refresh = () => {};
-  dropTarget = null;
+  dropTarget = undoLast = null;
   canvases.clear();
   $("page").replaceChildren(device ? devicePage(device.id) : PAGES[page]());
   watch();
@@ -205,32 +224,55 @@ const SENSORS = {
   gpu_power: { name: "GPU power", label: "GPU", unit: " W" },
   memory_used: { name: "Memory", label: "RAM", unit: " GB", digits: 1 },
 };
-const NEW_TEXT = { text: "", sensor: null, show_unit: true, decimals: 0, x: 0.5, y: 0.5, align: "center", size: 40,
-  color: [255, 255, 255], bold: true, outline: true, shadow: false, background: [0, 0, 0], background_opacity: 0 };
-let tab = "media";
+/** Arrangements: names of the sections, and the lines between them as an SVG path on 100 x 100. */
+const LAYOUTS = {
+  off: ["Off", [], ""],
+  whole: ["Whole display", ["Whole display"], ""],
+  rows2: ["2 rows", ["Top", "Bottom"], "M0 50H100"],
+  rows3: ["3 rows", ["Top", "Middle", "Bottom"], "M0 33.3H100M0 66.7H100"],
+  rows4: ["4 rows", ["Row 1", "Row 2", "Row 3", "Row 4"], "M0 25H100M0 50H100M0 75H100"],
+  columns2: ["2 columns", ["Left", "Right"], "M50 0V100"],
+  columns3: ["3 columns", ["Left", "Middle", "Right"], "M33.3 0V100M66.7 0V100"],
+  columns4: ["4 columns", ["Column 1", "Column 2", "Column 3", "Column 4"], "M25 0V100M50 0V100M75 0V100"],
+  grid: ["4 quarters", ["Top left", "Top right", "Bottom left", "Bottom right"], "M0 50H100M50 0V100"],
+  diagonal_up: ["Diagonal /", ["Top left", "Bottom right"], "M0 100L100 0"],
+  diagonal_down: ["Diagonal \\", ["Top right", "Bottom left"], "M0 0L100 100"],
+  cross: ["Both diagonals", ["Top", "Right", "Bottom", "Left"], "M0 0L100 100M0 100L100 0"],
+};
+/** What new sections show, in this order. */
+const FIRST = [["gpu_temperature", [251, 146, 60]], ["cpu_load", [34, 211, 238]], ["gpu_load", [74, 222, 128]], ["coolant_temperature", [96, 165, 250]]];
+const COLORS = [["White", "#ffffff"], ["Cyan", "#22d3ee"], ["Green", "#4ade80"], ["Yellow", "#fde047"], ["Orange", "#fb923c"], ["Red", "#f87171"], ["Pink", "#f472b6"], ["Purple", "#c084fc"], ["Blue", "#60a5fa"]];
+const toHex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+const fromHex = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+/** The sections that show something. */
+const shown = ({ overlay }) => overlay.sections.slice(0, LAYOUTS[overlay.layout][1].length).filter((s) => s.sensor);
+let tab = "sensors";
 
 function devicePage(id) {
   const device = () => state.devices.find((d) => d.id === id);
   const config = () => drafts[id] ?? device().config;
   const syncs = []; // each one updates a control from the configuration
 
-  let timer = null;
-  /** Edits a copy of the configuration and previews it. */
+  let changed = 0;
+  /** Changes a copy of the configuration, which goes to the display at once. */
   const edit = (change) => {
     const next = structuredClone(config());
     change(next.profile, next);
-    if (same(next, device().config)) {
-      delete drafts[id];
-      send("draft", { device: id });
-    } else {
-      drafts[id] = next;
-      // Dragging produces many changes; the preview gets the latest one.
-      timer ??= setTimeout(() => {
-        timer = null;
-        if (drafts[id]) send("draft", { device: id, config: drafts[id] });
-      }, 60);
-    }
+    if (same(next, config())) return;
+    // One step back undoes a whole movement of a slider.
+    if (performance.now() - changed > 700) past[id] = [...(past[id] ?? []).slice(-49), structuredClone(config())];
+    changed = performance.now();
+    put(next);
+  };
+  const put = (next) => {
+    drafts[id] = next;
+    push(id);
     refresh();
+  };
+  const back = () => {
+    const last = past[id]?.pop();
+    changed = 0;
+    if (last) put(last);
   };
 
   const segments = (options, get, set) => {
@@ -267,25 +309,9 @@ function devicePage(id) {
     const next = Math.min(20, Math.max(0.05, scale));
     return { scale: next, x: m.x * next / m.scale, y: m.y * next / m.scale };
   };
-  let grabbed = -1; // the text being dragged, or -1 for the picture
-  canvas.onpointerdown = (e) => {
-    canvas.setPointerCapture(e.pointerId);
-    grabbed = textAt(e.offsetX / canvas.clientWidth, e.offsetY / canvas.clientHeight);
-    if (grabbed >= 0) selectText(grabbed);
-  };
+  canvas.onpointerdown = (e) => canvas.setPointerCapture(e.pointerId);
   canvas.onpointermove = (e) => {
-    if (!canvas.hasPointerCapture(e.pointerId)) return;
-    if (grabbed >= 0) {
-      const clamp = (v) => Math.round(Math.min(1, Math.max(0, v)) * 1000) / 1000;
-      edit((p) => {
-        const o = p.overlays[grabbed];
-        if (!o) return;
-        o.x = clamp(o.x + e.movementX / canvas.clientWidth);
-        o.y = clamp(o.y + e.movementY / canvas.clientHeight);
-      });
-      return;
-    }
-    if (!config().profile.media) return;
+    if (!canvas.hasPointerCapture(e.pointerId) || !config().profile.media) return;
     const factor = canvas.width / canvas.clientWidth;
     crop((m) => ({ ...m, x: m.x + e.movementX * factor, y: m.y + e.movementY * factor }));
   };
@@ -296,80 +322,70 @@ function devicePage(id) {
 
   const link = h("span");
   canvases.set(id, canvas);
-  const status = h("div", { class: "status" });
+  const status = h("div", { class: "status muted" });
   const problems = h("div", { class: "error" });
   const play = h("button", { onclick: () => send(device().playing && !device().paused && !device().guest ? "pause" : "play", { device: id }) });
   const stop = h("button", { title: "The display returns to its own screen", onclick: () => send("stop", { device: id }) }, "Stop");
-  const apply = h("button", { class: "primary", onclick: () => send("apply", { device: id, config: config() }) }, "Apply and save");
-  const discard = h("button", { onclick: () => { delete drafts[id]; send("draft", { device: id }); refresh(); } }, "Discard changes");
+  const undo = h("button", { title: "Ctrl+Z", onclick: back }, "Undo");
+  undoLast = back;
 
-  // Texts and sensor values.
-  let active = 0;
   const visible = () => {
     const d = device();
     return ["R90", "R270"].includes(config().orientation) ? [d.height, d.width] : [d.width, d.height];
   };
-  const pen = document.createElement("canvas").getContext("2d");
-  /** Finds the topmost text at a point given as fractions of the display. */
-  const textAt = (x, y) => config().profile.overlays.findLastIndex((o) => {
-    const [width, height] = visible();
-    pen.font = `${o.bold ? 700 : 400} ${o.size}px "Segoe UI"`;
-    // The value is not known here, so a typical one stands in for it.
-    const sample = o.sensor ? `00${o.decimals ? ".0" : ""}${o.show_unit ? SENSORS[o.sensor].unit : ""}` : "";
-    const span = Math.max(24, pen.measureText(`${o.text} ${sample}`).width) / width;
-    const left = o.x - { left: 0, center: span / 2, right: span }[o.align];
-    return x >= left && x <= left + span && Math.abs(y - o.y) <= Math.max(12, o.size * 0.7) / height;
-  });
-  const current = (p) => p.overlays[active] ?? NEW_TEXT;
-  const change = (set) => (p, ...rest) => { if (p.overlays[active]) set(p.overlays[active], ...rest); };
-  const chips = h("div", { class: "row chips" });
-  const selectText = (index) => { active = index; showTab("text"); refresh(); };
-  const addText = (sensor) => edit((p) => {
-    const count = p.overlays.length;
-    p.overlays.push({ ...structuredClone(NEW_TEXT), sensor, text: sensor ? SENSORS[sensor].label : "Text",
-      size: Math.round(Math.min(...visible()) / (visible()[1] < 200 ? 4 : 9)), y: [0.5, 0.2, 0.8, 0.35, 0.65][count % 5] });
-    active = count;
-  });
-  const adders = h("select", { "aria-label": "Add text or sensor", onchange: () => { addText(adders.value === "text" ? null : adders.value); adders.value = ""; } },
-    h("option", { value: "" }, "Add…"), h("option", { value: "text" }, "Own text"),
-    Object.entries(SENSORS).map(([key, { name }]) => h("option", { value: key }, name)));
-  const field = h("input", { type: "text", maxLength: 80, "aria-label": "Text", oninput: () => edit(change((o) => { o.text = field.value; })) });
-  syncs.push(() => { if (document.activeElement !== field) field.value = current(config().profile).text; });
-  const sensor = h("select", { "aria-label": "Value", onchange: () => edit(change((o) => { o.sensor = sensor.value || null; })) },
-    h("option", { value: "" }, "No value"), Object.entries(SENSORS).map(([key, { name }]) => h("option", { value: key }, name)));
-  syncs.push(() => { sensor.value = current(config().profile).sensor ?? ""; });
   const color = (label, get, set) => {
-    const input = h("input", { type: "color", "aria-label": label, oninput: () => edit((p) => set(p, [1, 3, 5].map((i) => parseInt(input.value.slice(i, i + 2), 16)))) });
-    syncs.push(() => { input.value = "#" + get(config().profile).map((v) => v.toString(16).padStart(2, "0")).join(""); });
+    const input = h("input", { type: "color", title: label, "aria-label": label, oninput: () => edit((p) => set(p, fromHex(input.value))) });
+    syncs.push(() => { input.value = toHex(get(config().profile)); });
     return input;
   };
-  const percent = (v) => `${Math.round(v * 100)}%`;
-  const editor = h("div", {},
-    h("div", { class: "grid" },
-      h("span", {}, "Text"), field, h("span", {}, "Value"), sensor,
-      slider("Size", { min: 8, max: 200 }, (v) => `${v} px`, (p) => current(p).size, change((o, v) => { o.size = v; })),
-      slider("Left to right", { min: 0, max: 1, step: 0.005 }, percent, (p) => current(p).x, change((o, v) => { o.x = v; })),
-      slider("Top to bottom", { min: 0, max: 1, step: 0.005 }, percent, (p) => current(p).y, change((o, v) => { o.y = v; })),
-      h("span", {}, "Aligned"), h("div", {}, segments([["left", "Left"], ["center", "Center"], ["right", "Right"]], (p) => current(p).align, (p, _, v) => change((o) => { o.align = v; })(p))),
-      h("span", {}, "Color"), h("div", { class: "row" }, color("Text color", (p) => current(p).color, change((o, v) => { o.color = v; })),
-        check("Bold", (p) => current(p).bold, change((o, v) => { o.bold = v; })),
-        check("Outline", (p) => current(p).outline, change((o, v) => { o.outline = v; })),
-        check("Shadow", (p) => current(p).shadow, change((o, v) => { o.shadow = v; }))),
-      h("span", {}, "Number"), h("div", { class: "row" },
-        segments([[0, "50"], [1, "50.0"]], (p) => current(p).decimals, (p, _, v) => change((o) => { o.decimals = v; })(p)),
-        check("Show unit", (p) => current(p).show_unit, change((o, v) => { o.show_unit = v; }))),
-      h("span", {}, "Box color"), h("div", {}, color("Box color", (p) => current(p).background, change((o, v) => { o.background = v; }))),
-      slider("Box opacity", { min: 0, max: 100 }, (v) => `${v}%`, (p) => current(p).background_opacity, change((o, v) => { o.background_opacity = v; }))),
-    h("div", { class: "row", style: "margin-top:12px" },
-      h("button", { onclick: () => edit((p) => { p.overlays.push(structuredClone(current(p))); active = p.overlays.length - 1; p.overlays[active].y = Math.min(1, p.overlays[active].y + 0.12); }) }, "Duplicate"),
-      h("button", { class: "danger", onclick: () => edit((p) => { p.overlays.splice(active, 1); active = Math.max(0, active - 1); }) }, "Remove")));
-  syncs.push(() => {
-    const { overlays } = config().profile;
-    active = Math.min(active, Math.max(0, overlays.length - 1));
-    editor.style.display = overlays.length ? "" : "none";
-    chips.replaceChildren(...overlays.map((o, i) => h("button", { class: i === active ? "chip on" : "chip", onclick: () => selectText(i) },
-      [o.text, o.sensor && `(${SENSORS[o.sensor].name})`].filter(Boolean).join(" ") || "Empty")));
+
+  // Sensor values in ready-made arrangements.
+  const layouts = h("div", { class: "layouts", role: "group", "aria-label": "Arrangement" });
+  let layoutsKey = "";
+  const chooseLayout = (layout) => edit(({ overlay }) => {
+    overlay.layout = layout;
+    LAYOUTS[layout][1].forEach((_, i) => {
+      const [sensor, color] = FIRST.find(([name]) => !overlay.sections.some((s) => s?.sensor === name)) ?? FIRST[i];
+      overlay.sections[i] ??= { sensor, color };
+    });
   });
+  syncs.push(() => {
+    const [width, height] = visible();
+    const { layout } = config().profile.overlay;
+    const key = [width, height, layout].join();
+    if (key === layoutsKey) return;
+    layoutsKey = key;
+    const scale = 44 / Math.max(width, height);
+    const unreadable = [...(width < 200 ? ["columns3", "columns4"] : []), ...(height < 200 ? ["rows4"] : [])];
+    layouts.replaceChildren(...Object.entries(LAYOUTS).filter(([name]) => name === layout || !unreadable.includes(name)).map(([name, [title, , lines]]) => {
+      const picture = svg("svg", { viewBox: "0 0 100 100", preserveAspectRatio: "none", class: device().round ? "round" : "", "aria-hidden": "true" }, svg("path", { d: name === "off" ? "M30 30L70 70M70 30L30 70" : lines }));
+      Object.assign(picture.style, { width: `${width * scale}px`, height: `${height * scale}px` });
+      return h("button", { class: name === layout ? "on" : "", "aria-pressed": name === layout, onclick: () => chooseLayout(name) }, h("span", { class: "shape" }, picture), title);
+    }));
+  });
+  const swatches = (set, count = COLORS.length) => COLORS.slice(0, count).map(([name, hex]) => h("button", { class: "swatch", style: `background:${hex}`, title: name, "aria-label": name, onclick: () => edit((p) => set(p, fromHex(hex))) }));
+  const rows = [0, 1, 2, 3].map((i) => {
+    const section = (p) => p.overlay.sections[i];
+    const name = h("b");
+    const value = h("select", { onchange: () => edit((p) => { section(p).sensor = value.value || null; }) },
+      h("option", { value: "" }, "Nothing"), Object.entries(SENSORS).map(([key, { name }]) => h("option", { value: key }, name)));
+    const row = h("div", { class: "section" }, name, value,
+      h("div", { class: "row" }, swatches((p, v) => { section(p).color = v; }, 6), color("Own color", (p) => section(p)?.color ?? [255, 255, 255], (p, v) => { section(p).color = v; })));
+    syncs.push(() => {
+      const { overlay } = config().profile;
+      const names = LAYOUTS[overlay.layout][1];
+      row.style.display = names[i] && overlay.sections[i] ? "" : "none";
+      name.textContent = names[i] ?? "";
+      value.setAttribute("aria-label", `Value: ${names[i]}`);
+      value.value = section(config().profile)?.sensor ?? "";
+    });
+    return row;
+  });
+  const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0" },
+    h("span", {}, "Look"), h("div", {}, segments([["number", "Number"], ["bar", "Number and bar"], ["ring", "Dial"]], (p) => p.overlay.style, (p, _, v) => { p.overlay.style = v; })),
+    slider("Text size", { min: 30, max: 100 }, (v) => `${v}%`, (p) => p.overlay.size, (p, v) => { p.overlay.size = v; }),
+    h("span", {}, "Color for all"), h("div", { class: "row" }, swatches((p, v) => p.overlay.sections.forEach((s) => { s.color = v; })))), rows);
+  syncs.push(() => { look.style.display = config().profile.overlay.layout === "off" ? "none" : ""; });
 
   // Media library.
   const library = h("div", { class: "media" });
@@ -386,27 +402,26 @@ function devicePage(id) {
   };
   const picker = h("input", { type: "file", multiple: true, accept: ".png,.jpg,.jpeg,.bmp,.gif,.webp", hidden: true, onchange: () => { addFiles([...picker.files]); picker.value = ""; } });
   dropTarget = addFiles;
-  const remove = h("button", { class: "danger", onclick: () => {
-    const name = config().profile.media;
-    if (remove.dataset.sure !== name) {
-      remove.dataset.sure = name;
-      remove.textContent = "Really delete?";
-      setTimeout(() => { remove.dataset.sure = ""; remove.textContent = "Delete from library"; }, 3000);
-    } else {
-      send("delete_media", { name });
-      edit((p) => { p.media = device().config.profile.media; });
-    }
-  } }, "Delete from library");
+  const removeButton = (name) => {
+    const button = h("button", { class: "remove", title: "Delete from library", "aria-label": `Delete ${name}`, onclick: () => {
+      if (button.textContent === "Delete?") return send("delete_media", { name });
+      button.textContent = "Delete?";
+      setTimeout(() => { button.textContent = "×"; }, 3000);
+    } }, "×");
+    return button;
+  };
   syncs.push(() => {
     const selected = config().profile.media;
-    remove.disabled = !selected || state.devices.some((d) => d.config.profile.media === selected);
-    const key = JSON.stringify([state.media, selected]);
+    const used = state.devices.map((d) => (drafts[d.id] ?? d.config).profile.media);
+    const key = JSON.stringify([state.media, selected, used]);
     if (key === libraryKey) return;
     libraryKey = key;
-    library.replaceChildren(...state.media.map(({ name, bytes }) => {
+    const tile = (name, title, picture) => h("div", { class: "tile" }, h("button", { class: name === selected ? "on" : "", title, "aria-pressed": name === selected,
+      onclick: () => edit((p) => { p.media = name; }) }, picture, h("span", {}, title)), name && !used.includes(name) && removeButton(name));
+    library.replaceChildren(tile(null, "No picture", h("div", { class: "empty" })), ...state.media.map(({ name, bytes }) => {
       const image = h("img", { alt: "" });
       thumbnail(name, bytes).then((url) => { image.src = url; }, () => {});
-      return h("button", { class: `tile ${name === selected ? "on" : ""}`, title: name, onclick: () => edit((p) => { p.media = name; }) }, image, h("span", {}, name));
+      return tile(name, name, image);
     }));
   });
 
@@ -458,8 +473,10 @@ function devicePage(id) {
   syncs.push(() => { brightness[1].firstChild.disabled = config().profile.brightness == null; });
 
   const panels = [
+    ["sensors", "Sensors", h("div", {}, layouts, look,
+      h("p", { class: "hint" }, "CPU temperature is not offered, because Windows only provides it through a kernel driver, which TTPal does not install. The coolant temperature comes closest to it."))],
     ["media", "Media", h("div", {},
-      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => picker.click() }, "Add files…"), remove, picker,
+      h("div", { class: "row" }, h("button", { class: "primary", onclick: () => picker.click() }, "Add files…"), picker,
         h("span", { class: "grow" }),
         h("button", { onclick: () => importer.click() }, "Import profile…"), importer,
         h("button", { onclick: () => save("ttpal-profile.json", JSON.stringify(config().profile, null, 2)) }, "Export")),
@@ -474,8 +491,6 @@ function devicePage(id) {
           check("Vertically", (p) => p.transform.flip_vertical, (p, v) => { p.transform.flip_vertical = v; })),
         h("span", {}, "Background"), h("div", {}, background),
         slider("JPEG quality", { min: 30, max: 100 }, String, (p) => p.quality, (p, v) => { p.quality = v; })))],
-    ["text", "Text and sensors", h("div", {}, h("div", { class: "row" }, adders, chips), editor,
-      h("p", { class: "hint" }, "Drag a text in the preview to move it. CPU temperature is not offered, because Windows only provides it through a kernel driver, which TTPal does not install."))],
     ["playback", "Playback", h("div", {},
       h("div", { class: "grid" },
         slider("FPS limit", { min: 1, max: 60 }, String, (p) => p.max_fps, (p, v) => { p.max_fps = v; }),
@@ -499,24 +514,21 @@ function devicePage(id) {
   refresh = () => {
     const d = device();
     if (!d) return;
-    const draft = drafts[id];
     const [color, text] = linkState(d);
     link.replaceChildren(h("span", { class: `dot ${color}` }), text);
-    canvas.classList.toggle("draft", !!draft);
     const size = visible();
     canvas.style.width = `${308 * size[0] / Math.max(...size)}px`;
     canvas.style.height = `${308 * size[1] / Math.max(...size)}px`;
-    status.className = `status ${draft ? "draft" : "muted"}`;
-    status.textContent = draft ? "Preview only, not on the display yet"
+    status.textContent = !d.connected ? "Preview; the display shows it once it is connected"
       : d.guest ? `Shown by ${d.guest}. Press Play to take the display back.`
       : !d.playing ? "Stopped" : d.paused ? "Paused" : `On the display, ${rates[id].fps.toFixed(1)} FPS`;
-    problems.textContent = [...d.errors, ...(draft && state.preview_error ? [state.preview_error] : [])].join(" ");
+    problems.textContent = [...d.errors, ...(state.preview_error ? [state.preview_error] : [])].join(" ");
     play.textContent = d.playing && !d.paused && !d.guest ? "Pause" : "Play";
-    play.disabled = !d.connected || (!d.guest && !d.playing && !d.config.profile.media && !d.config.profile.overlays.length);
+    play.disabled = !d.connected || (!d.guest && !d.playing && !d.config.profile.media && !shown(d.config.profile).length);
     stop.disabled = !d.playing && !d.guest;
-    apply.disabled = discard.disabled = !draft;
+    undo.disabled = !past[id]?.length;
     const profile = config().profile;
-    if ((!profile.media && !profile.overlays.length) || (!draft && !d.playing)) {
+    if ((!profile.media && !shown(profile).length) || (d.connected && !d.playing && !d.guest)) {
       canvas.getContext("2d").clearRect(-999, -999, 1999, 1999);
     }
     syncs.forEach((sync) => sync());
@@ -527,8 +539,8 @@ function devicePage(id) {
     h("div", { class: "columns" },
       h("div", {},
         h("div", { class: "card" }, h("div", { class: "stage" }, canvas), status, problems,
-          h("div", { class: "row", style: "justify-content:center" }, play, stop),
-          h("div", { class: "row", style: "justify-content:center;margin-top:10px" }, apply, discard)),
+          h("div", { class: "row", style: "justify-content:center" }, play, stop, undo),
+          h("p", { class: "hint", style: "text-align:center" }, "Changes show on the display at once.")),
         h("div", { class: "card" }, h("h2", {}, "How the display is mounted"),
           segments(turns, (_, c) => c.orientation, (_, c, v) => { c.orientation = v; }),
           h("p", { class: "hint" }, "If pictures look upside down or sideways on the hardware, turn them here. The preview always shows how it should look."))),
@@ -549,6 +561,13 @@ function save(name, text) {
   h("a", { href: url, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+let undoLast = null;
+addEventListener("keydown", (e) => {
+  if (!e.ctrlKey || e.code !== "KeyZ" || e.target.type === "text" || !undoLast) return;
+  e.preventDefault();
+  undoLast();
+});
 
 let dropTarget = null;
 addEventListener("dragover", (e) => {
@@ -652,14 +671,15 @@ function dashboardPage() {
       const size = ["R90", "R270"].includes(orientation) ? [now.height, now.width] : [now.width, now.height];
       canvas.style.width = `${200 * size[0] / Math.max(...size)}px`;
       canvas.style.height = `${200 * size[1] / Math.max(...size)}px`;
-      media.textContent = profile.media ?? (profile.overlays.length ? "Text and sensors only" : "Nothing loaded");
+      media.textContent = profile.media ?? (shown(profile).length ? "Sensors only" : "Nothing loaded");
       if (now.guest) media.textContent = `Shown by ${now.guest}`;
       media.title = media.textContent;
-      const sensors = profile.overlays.length ? `, ${profile.overlays.length} text${profile.overlays.length > 1 ? "s" : ""}` : "";
+      const count = shown(profile).length;
+      const sensors = count ? `, ${count} sensor${count > 1 ? "s" : ""}` : "";
       facts.textContent = (!now.playing ? "Stopped" : now.paused ? "Paused" : `Playing, ${rates[id].fps.toFixed(1)} FPS`) + sensors;
       if (now.guest) facts.textContent = `${rates[id].fps.toFixed(1)} FPS. Press Play to take it back.`;
       play.textContent = now.playing && !now.paused && !now.guest ? "Pause" : "Play";
-      play.disabled = !now.connected || (!now.guest && !now.playing && !profile.media && !profile.overlays.length);
+      play.disabled = !now.connected || (!now.guest && !now.playing && !profile.media && !shown(profile).length);
       if (!now.playing && !now.guest) canvas.getContext("2d").clearRect(-999, -999, 1999, 1999);
     });
     return h("div", { class: "card device" }, h("div", { class: "screen" }, canvas),

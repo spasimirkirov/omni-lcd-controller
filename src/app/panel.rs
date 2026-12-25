@@ -36,7 +36,7 @@ pub struct Panel {
 struct Session {
     watched: Vec<String>,
     sensors: bool,
-    /// Unsaved changes of one display.
+    /// Stands in for a display that is not connected.
     preview: Option<(String, Preview)>,
     /// The last picture sent to the page, by device ID.
     shown: HashMap<String, EncodedFrame>,
@@ -76,6 +76,7 @@ impl Panel {
 
     /// Ends the preview and the sensor readings when the window is closed.
     pub fn closed(&self) {
+        self.controller.save_changes();
         *self.session() = Session::default();
     }
 
@@ -237,15 +238,13 @@ pub enum Command {
         devices: Vec<String>,
         sensors: bool,
     },
-    /// Preview unsaved changes; without a configuration the preview ends.
-    Draft {
-        device: String,
-        config: Option<DeviceConfig>,
-    },
+    /// Shows a changed profile at once.
     Apply {
         device: String,
         config: DeviceConfig,
     },
+    /// Writes the changes to the disk, after the last of them.
+    Save,
     Play {
         device: String,
     },
@@ -305,34 +304,13 @@ impl Panel {
                 session.preview = None;
                 session.shown.clear();
             }
-            Command::Draft { config: None, .. } => {
-                session.preview = None;
-                session.shown.clear();
-            }
-            Command::Draft {
-                device: id,
-                config: Some(config),
-            } => {
-                let config = self.with_path(config)?;
-                let cache = controller.settings().cache_mb;
-                if let Some((_, preview)) = session.preview.as_mut().filter(|(d, _)| *d == id) {
-                    preview.update(&config, cache);
-                } else if let Some(device) = controller.device(&id) {
-                    let preview =
-                        Preview::start(device.capabilities, &config, cache, controller.sensors());
-                    let preview = preview.map_err(|e| format!("No preview: {e}"))?;
-                    session.preview = Some((id, preview));
-                    session.shown.clear();
-                }
-            }
             Command::Apply { device, config } => {
                 if !controller.devices().iter().any(|d| d.id == device) {
                     return Err("This display is no longer known.".into());
                 }
                 controller.apply(&device, self.with_path(config)?);
-                session.preview = None;
-                session.shown.clear();
             }
+            Command::Save => controller.save_changes(),
             Command::Play { device } => {
                 let paused = |s: &ttpal::player::Status| s.playing && s.paused;
                 let devices = controller.devices();
@@ -468,10 +446,33 @@ impl Panel {
         .to_string()
     }
 
+    /// Starts, updates or ends the preview for the display on the page.
+    fn update_preview(&self, session: &mut Session) {
+        let device = match &session.watched[..] {
+            [id] => self.controller.device(id).filter(|d| !d.status.connected),
+            _ => None,
+        };
+        let Some(device) = device else {
+            session.preview = None;
+            return;
+        };
+        let cache = self.controller.settings().cache_mb;
+        if let Some((_, preview)) = session.preview.as_mut().filter(|(id, _)| *id == device.id) {
+            preview.update(&device.config, cache);
+            return;
+        }
+        let sensors = self.controller.sensors();
+        match Preview::start(device.capabilities, &device.config, cache, sensors) {
+            Ok(preview) => session.preview = Some((device.id, preview)),
+            Err(e) => log::error!("no preview: {e}"),
+        }
+    }
+
     /// The pictures that changed since the last call. Each one is: the quarter
     /// turns it was given for the hardware (1 byte), the length of the device ID
     /// (1 byte), the length of the JPEG (4 bytes, little endian), the ID, the JPEG.
     fn pictures(&self, session: &mut Session) -> Vec<u8> {
+        self.update_preview(session);
         let mut out = Vec::new();
         for id in &session.watched {
             let (frame, orientation) = match &session.preview {
@@ -555,8 +556,8 @@ mod tests {
     fn commands_match_the_page() {
         for text in [
             r#"{"cmd":"watch","devices":["a"],"sensors":true}"#,
-            r#"{"cmd":"draft","device":"a"}"#,
-            r#"{"cmd":"draft","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlays":[{"sensor":"gpu_load","align":"left"}]}}}"#,
+            r#"{"cmd":"save"}"#,
+            r#"{"cmd":"apply","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlay":{"layout":"diagonal_up","style":"ring","size":70,"sections":[{"sensor":"gpu_load","color":[1,2,3]},{"sensor":null}]}}}}"#,
             r#"{"cmd":"apply","device":"a","config":{"profile":{"transform":{"scaling":"center_crop"}}}}"#,
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,
