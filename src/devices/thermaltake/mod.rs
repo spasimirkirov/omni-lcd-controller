@@ -16,11 +16,20 @@ use protocol::{Command, FrameAck};
 
 pub const VENDOR_ID: u16 = 0x264A;
 
+/// Where a display sits. The control panel groups devices by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    CpuCooler,
+    ExternalDisplay,
+}
+
 /// Static facts about a supported model.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Profile {
     pub product_id: u16,
     pub name: &'static str,
+    pub kind: Kind,
     pub capabilities: DisplayCapabilities,
 }
 
@@ -28,22 +37,26 @@ const PROFILES: &[Profile] = &[
     Profile {
         product_id: 0x233C,
         name: "Thermaltake 2.1\" round LCD",
+        kind: Kind::CpuCooler,
         capabilities: DisplayCapabilities {
             width: 480,
             height: 480,
             shape: DisplayShape::Circle,
             brightness: true,
+            coolant: true,
             max_frame_bytes: protocol::MAX_JPEG_LEN,
         },
     },
     Profile {
         product_id: 0x233D,
         name: "Thermaltake 3.9\" LCD panel",
+        kind: Kind::ExternalDisplay,
         capabilities: DisplayCapabilities {
             width: 480,
             height: 128,
             shape: DisplayShape::Rectangle,
             brightness: true,
+            coolant: false,
             max_frame_bytes: protocol::MAX_JPEG_LEN,
         },
     },
@@ -140,6 +153,13 @@ impl DisplayDriver for ThermaltakeLcd {
 
     fn disconnect(&mut self) {
         self.handles = None;
+    }
+
+    fn coolant_temperature(&mut self) -> Option<f32> {
+        if !self.profile.capabilities.coolant {
+            return None;
+        }
+        protocol::coolant_temperature(&self.query(Command::QueryStatus).ok()?)
     }
 
     fn set_brightness(&mut self, percent: u8) -> Result<(), DriverError> {

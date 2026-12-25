@@ -16,6 +16,7 @@ use ttpal::media::RenderOptions;
 use ttpal::media::transform::{Rotation, Scaling, Transform};
 use ttpal::patterns::{self, Pattern};
 use ttpal::player::{Media, Player};
+use ttpal::sensors::Sensors;
 use ttpal::{encoder, system};
 
 /// The panels are reported to fall back to their own screen without new frames.
@@ -119,6 +120,12 @@ struct MediaArgs {
     /// Vertical offset in pixels for `--scaling manual`
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     y: f64,
+    /// Visible part: -1 left, 0 middle, 1 right
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    align_x: f64,
+    /// Visible part: -1 top, 0 middle, 1 bottom
+    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    align_y: f64,
     /// How the display is mounted: 0, 90, 180 or 270 turns the final picture
     #[arg(long, default_value = "0", value_parser = parse_rotation)]
     orientation: Rotation,
@@ -181,7 +188,7 @@ fn parse_color(text: &str) -> Result<Color, String> {
 impl MediaArgs {
     fn media(&self, quality: u8) -> Media {
         Media {
-            path: self.file.clone(),
+            path: Some(self.file.clone()),
             render: RenderOptions {
                 orientation: self.orientation,
                 transform: Transform {
@@ -196,6 +203,8 @@ impl MediaArgs {
                             y: self.y,
                         },
                     },
+                    align_x: self.align_x,
+                    align_y: self.align_y,
                     rotation: self.rotate,
                     flip_horizontal: self.flip_horizontal,
                     flip_vertical: self.flip_vertical,
@@ -300,10 +309,11 @@ fn play(
     duration: Duration,
     stop: &AtomicBool,
 ) -> Result<()> {
+    let sensors = Arc::new(Sensors::start()?);
     let mut players = Vec::new();
     for (id, lcd) in connect(target)? {
         prepare(&lcd, stream).with_context(|| id.clone())?;
-        let player = Player::spawn(Box::new(lcd), args.max_fps)?;
+        let player = Player::spawn(Box::new(lcd), args.max_fps, sensors.clone())?;
         player.set_speed(args.speed);
         player.play(args.media(stream.quality));
         players.push((id, player));

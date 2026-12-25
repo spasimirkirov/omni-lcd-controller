@@ -23,6 +23,8 @@ pub struct DisplayCapabilities {
     pub height: u32,
     pub shape: DisplayShape,
     pub brightness: bool,
+    /// Whether the display can report the coolant temperature.
+    pub coolant: bool,
     /// Largest JPEG the display protocol can carry.
     pub max_frame_bytes: usize,
 }
@@ -89,6 +91,9 @@ pub trait DisplayDriver: Send {
     fn connect(&mut self) -> Result<(), DriverError>;
     fn disconnect(&mut self);
     fn send_frame(&mut self, frame: &EncodedFrame) -> Result<FrameReceipt, DriverError>;
+    fn coolant_temperature(&mut self) -> Option<f32> {
+        None
+    }
     /// Backlight in percent. Displays without this capability ignore it.
     fn set_brightness(&mut self, _percent: u8) -> Result<(), DriverError> {
         Ok(())

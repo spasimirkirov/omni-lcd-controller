@@ -6,6 +6,8 @@ pub mod controller;
 pub mod devices;
 pub mod encoder;
 pub mod media;
+pub mod overlay;
 pub mod patterns;
 pub mod player;
+pub mod sensors;
 pub mod system;

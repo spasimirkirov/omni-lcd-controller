@@ -132,6 +132,7 @@ mod tests {
                 height: 128,
                 shape: DisplayShape::Rectangle,
                 brightness: false,
+                coolant: false,
                 max_frame_bytes: usize::MAX,
             }
         }

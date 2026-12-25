@@ -11,7 +11,7 @@ use image::codecs::gif::GifDecoder;
 use image::codecs::webp::WebPDecoder;
 use image::{
     AnimationDecoder, DynamicImage, Frames, ImageDecoder, ImageFormat, ImageReader, Limits,
-    RgbaImage,
+    RgbImage, RgbaImage,
 };
 
 use crate::devices::{DisplayCapabilities, EncodedFrame};
@@ -82,7 +82,7 @@ enum Cache {
 /// Reads one file frame by frame. The first pass decodes while playing; later
 /// passes reuse the encoded frames if they fit in the memory limit.
 pub struct MediaReader {
-    path: PathBuf,
+    path: Option<PathBuf>,
     options: RenderOptions,
     capabilities: DisplayCapabilities,
     decoder: Option<Frames<'static>>,
@@ -94,13 +94,14 @@ pub struct MediaReader {
 }
 
 impl MediaReader {
+    /// Without a file there is a single frame in the background colour.
     pub fn open(
-        path: &Path,
+        path: Option<&Path>,
         options: RenderOptions,
         capabilities: DisplayCapabilities,
     ) -> Result<Self, MediaError> {
         let mut reader = Self {
-            path: path.to_owned(),
+            path: path.map(Path::to_owned),
             options,
             capabilities,
             decoder: None,
@@ -181,7 +182,7 @@ impl MediaReader {
             // An unfinished first pass starts over.
             self.frames.clear();
             self.cached_bytes = 0;
-            self.decoder = match open_source(&self.path)? {
+            self.decoder = match open_source(self.path.as_deref())? {
                 Source::Animation(frames) => Some(frames),
                 Source::Still(_) => return Err(MediaError::Unsupported),
             };
@@ -217,15 +218,24 @@ impl MediaReader {
         let (width, height) = caps.visible_size(self.options.orientation);
         let upright = self.options.transform.apply(picture, width, height);
         let canvas = self.options.orientation.apply(upright);
-        let mut quality = self.options.quality.clamp(1, 100);
-        loop {
-            let jpeg = encoder::encode_jpeg(&canvas, quality)?;
-            // Very detailed pictures can exceed what the display accepts.
-            if jpeg.len() <= caps.max_frame_bytes || quality <= 10 {
-                return Ok(EncodedFrame { jpeg: jpeg.into() });
-            }
-            quality = quality.saturating_sub(10).max(10);
+        encode_within(&canvas, self.options.quality, caps.max_frame_bytes)
+    }
+}
+
+/// Lowers the quality of very detailed pictures that exceed what the display
+/// accepts.
+pub fn encode_within(
+    canvas: &RgbImage,
+    quality: u8,
+    max_bytes: usize,
+) -> Result<EncodedFrame, MediaError> {
+    let mut quality = quality.clamp(1, 100);
+    loop {
+        let jpeg = encoder::encode_jpeg(canvas, quality)?;
+        if jpeg.len() <= max_bytes || quality <= 10 {
+            return Ok(EncodedFrame { jpeg: jpeg.into() });
         }
+        quality = quality.saturating_sub(10).max(10);
     }
 }
 
@@ -234,7 +244,10 @@ enum Source {
     Animation(Frames<'static>),
 }
 
-fn open_source(path: &Path) -> Result<Source, MediaError> {
+fn open_source(path: Option<&Path>) -> Result<Source, MediaError> {
+    let Some(path) = path else {
+        return Ok(Source::Still(RgbaImage::new(1, 1)));
+    };
     let reader = ImageReader::open(path)?.with_guessed_format()?;
     let format = reader.format().ok_or(MediaError::Unsupported)?;
     let mut limits = Limits::default();
@@ -282,6 +295,7 @@ pub(crate) mod tests {
         height: 16,
         shape: DisplayShape::Rectangle,
         brightness: false,
+        coolant: false,
         max_frame_bytes: 100_000,
     };
 
@@ -337,7 +351,7 @@ pub(crate) mod tests {
     }
 
     fn open(file: &TempFile, options: RenderOptions) -> MediaReader {
-        MediaReader::open(&file.0, options, CAPS).unwrap()
+        MediaReader::open(Some(&file.0), options, CAPS).unwrap()
     }
 
     fn pass(reader: &mut MediaReader) -> Vec<MediaFrame> {
@@ -438,7 +452,7 @@ pub(crate) mod tests {
         assert!((1..=3).contains(&frames.len()));
         for (name, bytes) in [("junk.gif", &b"not an image"[..]), ("empty.png", b"")] {
             let file = TempFile::new(name, bytes);
-            assert!(MediaReader::open(&file.0, RenderOptions::default(), CAPS).is_err());
+            assert!(MediaReader::open(Some(&file.0), RenderOptions::default(), CAPS).is_err());
         }
     }
 
@@ -498,7 +512,7 @@ pub(crate) mod tests {
                 max_frame_bytes,
                 ..CAPS
             };
-            let mut reader = MediaReader::open(&file.0, options, caps).unwrap();
+            let mut reader = MediaReader::open(Some(&file.0), options, caps).unwrap();
             pass(&mut reader)[0].image.as_ref().unwrap().jpeg.len()
         };
         let full = size(100_000);

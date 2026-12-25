@@ -9,8 +9,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::media::RenderOptions;
 use crate::media::transform::{Rotation, Transform};
+use crate::overlay::Overlay;
 use crate::player::Media;
 
+const BACKGROUND_QUALITY: u8 = 92;
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -50,6 +52,7 @@ pub struct Profile {
     pub max_fps: u32,
     /// `None` leaves the display's own brightness alone.
     pub brightness: Option<u8>,
+    pub overlays: Vec<Overlay>,
 }
 
 impl Default for Profile {
@@ -62,18 +65,28 @@ impl Default for Profile {
             speed: 1.0,
             max_fps: 30,
             brightness: None,
+            overlays: Vec::new(),
         }
     }
 }
 
 impl Profile {
     pub fn media(&self, orientation: Rotation, cache_mb: u32) -> Option<Media> {
+        if self.media.is_none() && self.overlays.is_empty() {
+            return None;
+        }
+        // Frames under overlays are encoded twice, so the first pass keeps more.
+        let quality = if self.overlays.is_empty() {
+            self.quality
+        } else {
+            self.quality.max(BACKGROUND_QUALITY)
+        };
         Some(Media {
-            path: self.media.clone()?,
+            path: self.media.clone(),
             render: RenderOptions {
                 orientation,
                 transform: self.transform,
-                quality: self.quality,
+                quality,
                 cache_bytes: cache_mb as usize * 1024 * 1024,
             },
             looping: self.looping,

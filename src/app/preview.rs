@@ -1,12 +1,14 @@
 //! Plays unsaved changes in the control panel instead of on the display, through the same
 //! worker, so the preview shows exactly what would be sent.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use ttpal::config::DeviceConfig;
 use ttpal::devices::{DisplayCapabilities, DisplayDriver, DriverError, EncodedFrame, FrameReceipt};
 use ttpal::media::transform::Rotation;
 use ttpal::player::{Player, Status};
+use ttpal::sensors::Sensors;
 
 struct Screen(DisplayCapabilities);
 
@@ -36,10 +38,15 @@ impl Preview {
         capabilities: DisplayCapabilities,
         config: &DeviceConfig,
         cache_mb: u32,
+        sensors: Arc<Sensors>,
     ) -> std::io::Result<Self> {
         let preview = Self {
             config: config.clone(),
-            player: Player::spawn(Box::new(Screen(capabilities)), config.profile.max_fps)?,
+            player: Player::spawn(
+                Box::new(Screen(capabilities)),
+                config.profile.max_fps,
+                sensors,
+            )?,
         };
         preview.show(cache_mb);
         Ok(preview)
@@ -57,6 +64,8 @@ impl Preview {
             if same_media {
                 self.player.set_max_fps(config.profile.max_fps);
                 self.player.set_speed(config.profile.speed);
+                self.player
+                    .set_overlays(config.profile.overlays.clone(), config.profile.quality);
             } else {
                 self.show(cache_mb);
             }
@@ -74,6 +83,8 @@ impl Preview {
         } = &self.config;
         self.player.set_max_fps(profile.max_fps);
         self.player.set_speed(profile.speed);
+        self.player
+            .set_overlays(profile.overlays.clone(), profile.quality);
         match profile.media(*orientation, cache_mb) {
             Some(media) => self.player.play(media),
             None => self.player.stop(),

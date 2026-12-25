@@ -1,0 +1,55 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare the tag with Cargo.toml
+        run: |
+          version="$(cargo metadata --format-version=1 --no-deps --locked | jq -r '.packages[0].version')"
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::The tag is $TAG, but Cargo.toml contains version $version."
+            exit 1
+          fi
+
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          name="ttpal-$TAG-windows-x64"
+          mkdir -p "dist/$name"
+          cp target/release/ttpal.exe target/release/ttpal-cli.exe README.md LICENSE THIRD_PARTY_NOTICES.md "dist/$name/"
+          python scripts/third_party_licenses.py "dist/$name/THIRD_PARTY_LICENSES.txt"
+          cd dist
+          7z a "$name.zip" "$name"
+          sha256sum "$name.zip" > "$name.zip.sha256"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Versions such as 0.1.0-alpha.1 are marked as pre-releases.
+          case "$TAG" in *-*) kind=--prerelease ;; *) kind= ;; esac
+          gh release create "$TAG" dist/*.zip dist/*.sha256 --verify-tag --generate-notes --title "TTPal $TAG" $kind

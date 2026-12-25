@@ -8,7 +8,9 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::devices::{DisplayDriver, EncodedFrame};
-use crate::media::{MediaError, MediaReader, RenderOptions};
+use crate::media::{self, MediaError, MediaReader, RenderOptions};
+use crate::overlay::{Layer, Overlay};
+use crate::sensors::{Sensor, Sensors};
 
 /// The panels are reported to fall back to their own screen without new frames.
 const REFRESH: Duration = Duration::from_secs(1);
@@ -20,7 +22,8 @@ const MAX_LAG: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Media {
-    pub path: PathBuf,
+    /// `None` shows only the background colour and the overlays.
+    pub path: Option<PathBuf>,
     pub render: RenderOptions,
     /// Repeat for ever; otherwise the last frame stays on screen.
     pub looping: bool,
@@ -35,12 +38,14 @@ enum Command {
     MaxFps(u32),
     Brightness(Option<u8>),
     AutoReconnect(bool),
+    /// The overlays and the quality of the final frames.
+    Overlays(Vec<Overlay>, u8),
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct Status {
     pub connected: bool,
-    pub playing: Option<PathBuf>,
+    pub playing: bool,
     pub paused: bool,
     /// Frames handed to the display, including repeats of an unchanged picture.
     pub sent: u64,
@@ -65,7 +70,11 @@ pub struct Player {
 
 impl Player {
     /// Connects in the background and keeps retrying while the display is away.
-    pub fn spawn(driver: Box<dyn DisplayDriver>, max_fps: u32) -> std::io::Result<Self> {
+    pub fn spawn(
+        driver: Box<dyn DisplayDriver>,
+        max_fps: u32,
+        sensors: Arc<Sensors>,
+    ) -> std::io::Result<Self> {
         let (sender, commands) = channel();
         let status = Arc::new(Mutex::new(Status::default()));
         let shared = status.clone();
@@ -87,6 +96,10 @@ impl Player {
                     retry_delay: FIRST_RETRY,
                     slot: Instant::now(),
                     last_sent: None,
+                    sensors,
+                    layer: Layer::default(),
+                    quality: 85,
+                    coolant_read: None,
                 };
                 worker.run();
             })?;
@@ -123,6 +136,11 @@ impl Player {
     /// `None` leaves the display's own brightness alone.
     pub fn set_brightness(&self, percent: Option<u8>) {
         self.send(Command::Brightness(percent));
+    }
+
+    /// Drawn over whatever is playing. `quality` is used for the result.
+    pub fn set_overlays(&self, overlays: Vec<Overlay>, quality: u8) {
+        self.send(Command::Overlays(overlays, quality));
     }
 
     pub fn set_auto_reconnect(&self, enabled: bool) {
@@ -203,7 +221,8 @@ struct Playback {
 
 impl Playback {
     fn open(media: Media, driver: &dyn DisplayDriver, speed: f64) -> Result<Self, MediaError> {
-        let mut reader = MediaReader::open(&media.path, media.render, driver.capabilities())?;
+        let mut reader =
+            MediaReader::open(media.path.as_deref(), media.render, driver.capabilities())?;
         let first = reader.next_frame(|_| true)?.ok_or(MediaError::Empty)?;
         Ok(Self {
             media,
@@ -254,6 +273,17 @@ impl Playback {
     }
 }
 
+fn compose(
+    background: &EncodedFrame,
+    layer: &Layer,
+    quality: u8,
+    max_bytes: usize,
+) -> Result<EncodedFrame, MediaError> {
+    let mut picture = image::load_from_memory(&background.jpeg)?.into_rgb8();
+    layer.blend_onto(&mut picture);
+    media::encode_within(&picture, quality, max_bytes)
+}
+
 struct Worker {
     driver: Box<dyn DisplayDriver>,
     commands: Receiver<Command>,
@@ -269,7 +299,19 @@ struct Worker {
     retry_delay: Duration,
     /// Earliest time for the next frame under the FPS limit.
     slot: Instant,
-    last_sent: Option<(Instant, EncodedFrame)>,
+    last_sent: Option<Sent>,
+    sensors: Arc<Sensors>,
+    layer: Layer,
+    quality: u8,
+    coolant_read: Option<Instant>,
+}
+
+struct Sent {
+    at: Instant,
+    background: EncodedFrame,
+    layer: u64,
+    /// What the display got: the background with the overlays.
+    frame: EncodedFrame,
 }
 
 impl Worker {
@@ -293,7 +335,8 @@ impl Worker {
                 }
             }
             let wake = if self.status.connected {
-                self.play()
+                let wake = self.play();
+                self.read_coolant(wake)
             } else {
                 self.retry_at
             };
@@ -311,7 +354,7 @@ impl Worker {
         match command {
             Command::Play(media) => match Playback::open(media, self.driver.as_ref(), self.speed) {
                 Ok(playback) => {
-                    self.status.playing = Some(playback.media.path.clone());
+                    self.status.playing = true;
                     self.status.paused = false;
                     self.status.media_error = None;
                     self.playback = Some(playback);
@@ -321,7 +364,7 @@ impl Worker {
             Command::Stop => {
                 self.playback = None;
                 self.last_sent = None;
-                self.status.playing = None;
+                self.status.playing = false;
                 self.status.frame = None;
                 self.status.paused = false;
             }
@@ -350,6 +393,10 @@ impl Worker {
                     }
                 }
             }
+            Command::Overlays(overlays, quality) => {
+                self.layer.set(overlays);
+                self.quality = quality;
+            }
             Command::AutoReconnect(enabled) => {
                 self.auto_reconnect = enabled;
                 if enabled && !self.status.connected {
@@ -372,20 +419,42 @@ impl Worker {
         self.status.cached_bytes = playback.reader.cached_bytes();
         self.status.fully_cached = playback.reader.fully_cached();
 
+        let caps = self.driver.capabilities();
+        let orientation = playback.media.render.orientation;
+        self.layer
+            .update(&self.sensors, caps.visible_size(orientation), orientation);
+
         let now = Instant::now();
-        let refresh_at = match &self.last_sent {
-            Some((at, frame)) if frame.jpeg == playback.current.jpeg => *at + REFRESH,
-            _ => now,
-        };
+        let unchanged = self.last_sent.as_ref().filter(|sent| {
+            sent.layer == self.layer.version() && sent.background.jpeg == playback.current.jpeg
+        });
+        let mut refresh_at = unchanged.map_or(now, |sent| sent.at + REFRESH);
         if now >= refresh_at && now >= self.slot {
             // Counting from the previous slot keeps small delays from adding up.
             self.slot = (self.slot + self.interval).max(now);
-            let frame = playback.current.clone();
+            let background = playback.current.clone();
+            let frame = match unchanged {
+                Some(sent) => sent.frame.clone(),
+                None if self.layer.is_empty() => background.clone(),
+                None => match compose(&background, &self.layer, self.quality, caps.max_frame_bytes)
+                {
+                    Ok(frame) => frame,
+                    Err(e) => {
+                        self.status.media_error = Some(e.to_string());
+                        background.clone()
+                    }
+                },
+            };
             match self.driver.send_frame(&frame) {
                 Ok(receipt) => {
                     playback.current_sent = true;
                     self.status.frame = Some(frame.clone());
-                    self.last_sent = Some((now, frame));
+                    self.last_sent = Some(Sent {
+                        at: now,
+                        background,
+                        layer: self.layer.version(),
+                        frame,
+                    });
                     self.status.sent += 1;
                     self.status.unanswered += u64::from(receipt.acknowledged.is_none());
                     self.status.device_error = None;
@@ -396,18 +465,32 @@ impl Worker {
                     return self.retry_at;
                 }
             }
-            let next = playback.ends.and_then(|ends| playback.clock.when(ends));
-            let refresh = now + REFRESH;
-            return Some(
-                next.map_or(refresh, |next| next.min(refresh))
-                    .max(self.slot),
-            );
+            refresh_at = now + REFRESH;
         }
         let next = playback.ends.and_then(|ends| playback.clock.when(ends));
         Some(
             next.map_or(refresh_at, |next| next.min(refresh_at))
                 .max(self.slot),
         )
+    }
+
+    /// Asks the display for the coolant temperature once a second while an
+    /// overlay on any display shows it. Returns when to wake up.
+    fn read_coolant(&mut self, wake: Option<Instant>) -> Option<Instant> {
+        if !self.driver.capabilities().coolant || !self.status.connected {
+            return wake;
+        }
+        let now = Instant::now();
+        let due = self.coolant_read.is_none_or(|at| now >= at + REFRESH);
+        if due && self.sensors.wants(Sensor::CoolantTemperature) {
+            self.coolant_read = Some(now);
+            if let Some(celsius) = self.driver.coolant_temperature() {
+                self.sensors.publish(Sensor::CoolantTemperature, celsius);
+            }
+        }
+        // An idle display still has to notice when the value is needed.
+        let check = now + REFRESH;
+        Some(wake.map_or(check, |wake| wake.min(check)))
     }
 
     fn apply_brightness(&mut self) {
@@ -498,12 +581,16 @@ mod tests {
             log: log.clone(),
             delay: Duration::from_millis(delay_ms),
         };
-        (Player::spawn(Box::new(fake), max_fps).unwrap(), log)
+        let sensors = Arc::new(Sensors::start().unwrap());
+        (
+            Player::spawn(Box::new(fake), max_fps, sensors).unwrap(),
+            log,
+        )
     }
 
     fn media(file: &TempFile, looping: bool) -> Media {
         Media {
-            path: file.0.clone(),
+            path: Some(file.0.clone()),
             render: RenderOptions::default(),
             looping,
         }
@@ -600,17 +687,46 @@ mod tests {
     }
 
     #[test]
+    fn overlays_update_a_still_picture_without_media() {
+        let log = Arc::new(Mutex::new(Log::default()));
+        let fake = Fake {
+            log: log.clone(),
+            delay: Duration::ZERO,
+        };
+        let sensors = Arc::new(Sensors::start().unwrap());
+        let player = Player::spawn(Box::new(fake), 60, sensors.clone()).unwrap();
+        let overlay = Overlay {
+            sensor: Some(Sensor::CoolantTemperature),
+            size: 12.0,
+            ..Default::default()
+        };
+        player.set_overlays(vec![overlay], 85);
+        player.play(Media {
+            path: None,
+            render: RenderOptions::default(),
+            looping: true,
+        });
+        sleep(300);
+        assert_eq!(count(&log), 1);
+        sensors.publish(Sensor::CoolantTemperature, 31.0);
+        sleep(1100);
+        let log = log.lock().unwrap();
+        assert_eq!(log.frames.len(), 2);
+        assert_ne!(log.frames[0].1.jpeg, log.frames[1].1.jpeg);
+    }
+
+    #[test]
     fn a_bad_file_keeps_the_current_media() {
         let file = TempFile::new("good.gif", &gif(&[(0, 5), (1, 5)]));
         let (player, log) = start(0, 60);
         player.play(media(&file, true));
         player.play(Media {
-            path: "missing.gif".into(),
+            path: Some("missing.gif".into()),
             ..media(&file, true)
         });
         sleep(300);
         let status = player.status();
-        assert_eq!(status.playing.as_ref(), Some(&file.0));
+        assert!(status.playing);
         assert!(status.media_error.is_some());
         assert!(count(&log) > 2);
         player.stop();
@@ -618,6 +734,6 @@ mod tests {
         let stopped = count(&log);
         sleep(200);
         assert_eq!(count(&log), stopped);
-        assert!(player.status().playing.is_none());
+        assert!(!player.status().playing);
     }
 }

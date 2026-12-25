@@ -1,38 +1,144 @@
-# TTPal
+<p align="center"><img src="web/icon.svg" width="88" alt="TTPal icon"></p>
+<h1 align="center">TTPal</h1>
+<p align="center"><b>Your hardware. Your pixels.</b><br>
+A lightweight, open-source controller for Thermaltake LCD screens on Windows.</p>
 
-Your hardware. Your pixels.
+> [!NOTE]
+> TTPal is an early version. It has been tested on one computer with the two
+> displays listed below.
 
-A lightweight, open-source LCD controller for Thermaltake devices on Windows.
+## The problem
 
-**Status: early prototype.** Only a command-line tool exists. It plays pictures
-and animations on both LCDs. See
-[docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md).
+Thermaltake coolers and cases come with small LCD screens, but the only official
+way to use them is TT RGB PLUS. On the test computer it took **578 MB of memory
+and about 18% of a processor core** just to play two animations.
 
-## Target devices
+TTPal talks to the screens directly over USB and does the same job with a small
+fraction of that:
 
-| Device | USB ID | Status |
+| Two displays, animations with sensor values | TTPal | TT RGB PLUS |
 | --- | --- | --- |
-| 2.1" round LCD, 480x480 | 264A:233C | Works (one unit tested) |
-| 3.9" LCD panel, 480x128 | 264A:233D | Works (one unit tested) |
+| Memory | 60 MB | 578 MB |
+| Processor, one core | 11% | about 18% |
+
+The two programs played different animations, so treat this as an indication.
+Without sensor values TTPal needs less: see
+[the measurements](docs/benchmarks/initial-hardware-results.md).
+
+## Features
+
+- **Dashboard** with live previews, processor, memory, graphics card and coolant
+  readings.
+- **PNG, JPEG, BMP, GIF and WebP**, a different one on every display.
+- **Crop and position**: fit, fill, stretch, nine positions, or drag and zoom in
+  the preview. Turn, mirror and set the background color.
+- **Text and sensors** over the picture, with free position, size, color, outline,
+  shadow and background.
+- **Upside down or sideways displays**: tell TTPal how each one is mounted.
+- **Stays out of the way**: an icon next to the clock, optional start with Windows,
+  automatic reconnection.
+
+The control panel opens in your browser. It only works on your own computer, and
+TTPal sends nothing to the internet.
+
+## Supported displays
+
+| Display | USB ID | Resolution | Measured |
+| --- | --- | --- | --- |
+| 2.1" round LCD (CPU cooler) | 264A:233C | 480x480 | 30 FPS, about 34 at most |
+| 3.9" LCD panel (external) | 264A:233D | 480x128 | 30 FPS, 60 with simple pictures |
+
+Very detailed pictures are slower on the round display. Other Thermaltake
+displays are not supported yet.
+
+## Install
+
+1. Download the ZIP file from the **Releases** page and unpack it anywhere.
+2. Close TT RGB PLUS. Both programs cannot control the same displays at once.
+3. Start `ttpal.exe`. The control panel opens in your browser.
+4. Choose a display, add a file and press **Apply and save**.
+
+There is nothing to install: no driver and no administrator rights. The program is
+not signed, so Windows may show a warning at the first start. Compare the
+SHA-256 checksum on the release page if you want to be sure about the file.
+
+Settings and media are stored in `%LOCALAPPDATA%\TTPal`. To remove TTPal, turn off
+*Launch with Windows* in its settings, exit it from the tray icon, and delete the
+program and that folder.
+
+## Technology
+
+| Part | Used |
+| --- | --- |
+| Language | Rust, one native program |
+| Displays | USB HID through `hidapi` and the standard Windows driver |
+| Pictures | `image`, `jpeg-encoder`, `ab_glyph` |
+| Control panel | Plain HTML, CSS and JavaScript, served by `axum` over a WebSocket |
+| Sensors | Windows functions, NVIDIA NVML, and the coolant sensor of the round display |
 
 ## Build
 
-Requires Rust and the MSVC build tools.
+You need [Rust](https://rustup.rs) and the *Desktop development with C++* workload
+of the Visual Studio Build Tools.
 
 ```
 cargo build --release
-target\release\ttpal-cli.exe devices
-target\release\ttpal-cli.exe play --all --file animation.gif --scaling fill
+target\release\ttpal.exe
 ```
 
-`play` accepts PNG, JPEG, BMP, GIF and WebP; `play --help` lists scaling,
-rotation, flips, speed and the other options.
+Before a change is committed, these should pass:
 
-Close TT RGB PLUS before using any command that sends data to an LCD.
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+```
+
+`ttpal-cli.exe` is a command-line tool for tests and measurements; start it with
+`--help`.
+
+### Release a new version
+
+1. Change `version` in `Cargo.toml`, run `cargo check`, and commit.
+2. Tag the commit with the same version and push the tag:
+
+```
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+GitHub Actions then tests and builds that version, and publishes a release with
+the ZIP file and its checksum.
+
+## Limitations
+
+- CPU temperature is not available: on Windows it needs a kernel driver, which
+  TTPal does not install. The coolant temperature is.
+- Graphics card readings need an NVIDIA card; only the first one is read.
+- TTPal does not control pumps, fans or RGB lighting.
+- Long or very detailed animations that do not fit in the cache use more processor
+  time. The limit is in the settings.
+
+## Troubleshooting
+
+| Problem | Solution |
+| --- | --- |
+| "In use by TT RGB PLUS" | Exit TT RGB PLUS from its tray icon. TTPal connects by itself. |
+| "This page has no access" | Open the control panel from the TTPal tray icon. |
+| The picture is upside down | Change *How the display is mounted* on the display's page. |
+| Display not found | *Diagnostics*, then *Search for displays*. |
+| Reporting a problem | *Diagnostics*, then *Save report*. It contains no file names or serial numbers. |
+
+## Contributing
+
+Issues and pull requests are welcome. Reports about other Thermaltake displays are
+especially useful; include the USB ID. Please do not send unknown commands to a
+display to see what happens: some of them write to its flash memory. The known
+protocol is described in [the research notes](docs/research/thermaltake-lcd-protocol.md).
 
 ## License
 
-[MIT](LICENSE). See also [third-party notices](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE). See also the [third-party notices](THIRD_PARTY_NOTICES.md).
 
 TTPal is an independent, unofficial open-source project. It is not affiliated
 with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product

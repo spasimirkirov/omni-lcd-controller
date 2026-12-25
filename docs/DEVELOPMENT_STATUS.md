@@ -61,9 +61,40 @@ These are simple generated pictures; detailed media costs more. The visible
 result of these runs is not confirmed yet. Reconnection is tested only with a
 simulated display.
 
+## Milestone 3 - Desktop application: usable
+
+- Tray icon, single instance, start with Windows, settings with atomic writes and
+  a schema version, USB arrival notifications, reconnection, log rotation.
+- Control panel in the browser on `127.0.0.1:47632` instead of the egui window
+  from the specification, at the owner's suggestion. Every request needs a secret
+  token, and foreign hosts and origins are refused. The window is in the history.
+- Dashboard, display pages grouped by kind, live preview of unsaved changes,
+  cropping with the mouse, orientation per display, media library.
+
+Checked by hand in Chrome with both LCDs: preview, cropping, text dragging,
+applying, restoring after a restart, and refusal without a token (401), from a
+foreign origin and for a foreign host name (403).
+
+Not tested: start with Windows, unplugging a display, sleep and resume, other
+browsers.
+
+## Milestone 4 - Sensors and text: usable
+
+- CPU load, memory, NVIDIA GPU (NVML) and coolant, read once per second and only
+  while something shows them.
+- Text with free position, size, color, outline, shadow and background.
+- CPU temperature is left out: it needs a kernel driver.
+- 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
+  59.9 MB working set. This is over the 50 MB target.
+
+## Next
+
+- Milestone 5: local API for other programs, for example live rendering.
+- Milestone 6: long-running tests and lower memory use with sensors.
+
 ## Decisions
 
-- One crate with a library and a CLI binary, no workspace.
+- One crate with a library and two programs, no workspace.
 - One driver with two profiles, because both LCDs share the protocol.
 - Report lengths select the interface; device IDs come from the USB instance ID,
   so identical models stay distinct.

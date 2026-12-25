@@ -8,9 +8,10 @@ use std::time::Duration;
 
 use crate::config::{Config, DeviceConfig, Profile, Settings};
 use crate::devices::discovery::{DiscoveredDevice, discover};
-use crate::devices::thermaltake::ThermaltakeLcd;
+use crate::devices::thermaltake::{Kind, ThermaltakeLcd};
 use crate::devices::{DisplayCapabilities, hotplug};
 use crate::player::{Player, Status};
+use crate::sensors::Sensors;
 use crate::system;
 
 const VENDOR_CHECK: Duration = Duration::from_secs(5);
@@ -21,6 +22,7 @@ const SETTLE: Duration = Duration::from_millis(500);
 pub struct DeviceView {
     pub id: String,
     pub name: &'static str,
+    pub kind: Kind,
     pub capabilities: DisplayCapabilities,
     pub status: Status,
     /// The saved configuration.
@@ -30,12 +32,14 @@ pub struct DeviceView {
 struct Device {
     info: DiscoveredDevice,
     name: &'static str,
+    kind: Kind,
     capabilities: DisplayCapabilities,
     /// `None` while TT RGB PLUS is running.
     player: Option<Player>,
 }
 
 struct State {
+    sensors: Arc<Sensors>,
     config: Config,
     path: PathBuf,
     devices: Vec<Device>,
@@ -45,6 +49,7 @@ struct State {
 }
 
 pub struct Controller {
+    sensors: Arc<Sensors>,
     state: Arc<Mutex<State>>,
     rescan: Option<Sender<()>>,
     watcher: Option<hotplug::Watcher>,
@@ -57,7 +62,9 @@ impl Controller {
         if let Some(notice) = &notice {
             log::warn!("{notice}");
         }
+        let sensors = Arc::new(Sensors::start()?);
         let state = Arc::new(Mutex::new(State {
+            sensors: sensors.clone(),
             config,
             path,
             devices: Vec::new(),
@@ -74,6 +81,7 @@ impl Controller {
             .name("devices".into())
             .spawn(move || watch(&shared, &requests))?;
         Ok(Self {
+            sensors,
             state,
             rescan: Some(rescan),
             watcher,
@@ -90,6 +98,10 @@ impl Controller {
         let state = lock(&self.state);
         let device = state.devices.iter().find(|d| d.info.id == id)?;
         Some(state.view(device))
+    }
+
+    pub fn sensors(&self) -> Arc<Sensors> {
+        self.sensors.clone()
     }
 
     pub fn vendor_running(&self) -> bool {
@@ -180,6 +192,7 @@ impl State {
         DeviceView {
             id: device.info.id.clone(),
             name: device.name,
+            kind: device.kind,
             capabilities: device.capabilities,
             status: player.map(Player::status).unwrap_or_default(),
             config: self.device_config(&device.info.id),
@@ -221,6 +234,7 @@ impl State {
         player.set_max_fps(profile.max_fps);
         player.set_speed(profile.speed);
         player.set_brightness(profile.brightness);
+        player.set_overlays(profile.overlays.clone(), profile.quality);
         match profile.media(config.orientation, self.config.settings.cache_mb) {
             Some(media) => player.play(media),
             None => player.stop(),
@@ -249,7 +263,8 @@ impl State {
         let player = ThermaltakeLcd::new(info)
             .map_err(|e| e.to_string())
             .and_then(|lcd| {
-                Player::spawn(Box::new(lcd), config.profile.max_fps).map_err(|e| e.to_string())
+                Player::spawn(Box::new(lcd), config.profile.max_fps, self.sensors.clone())
+                    .map_err(|e| e.to_string())
             });
         match player {
             Ok(player) => {
@@ -284,6 +299,7 @@ impl State {
                 self.devices.push(Device {
                     info,
                     name: profile.name,
+                    kind: profile.kind,
                     capabilities: profile.capabilities,
                     player: None,
                 });

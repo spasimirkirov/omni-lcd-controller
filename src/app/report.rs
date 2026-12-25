@@ -34,7 +34,7 @@ pub fn text(controller: &Controller) -> String {
             caps.height,
             caps.shape,
             s.connected,
-            s.playing.is_some(),
+            s.playing,
             s.paused,
             s.sent,
             s.skipped,

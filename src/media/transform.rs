@@ -36,6 +36,10 @@ pub enum Rotation {
 #[serde(default)]
 pub struct Transform {
     pub scaling: Scaling,
+    /// Which part stays visible, or where the picture sits between bars:
+    /// -1 is left or top, 0 the middle, 1 right or bottom.
+    pub align_x: f64,
+    pub align_y: f64,
     pub rotation: Rotation,
     pub flip_horizontal: bool,
     pub flip_vertical: bool,
@@ -96,6 +100,9 @@ impl Transform {
                 (scale, scale, x, y)
             }
         };
+        let aligned = |align: f64, free: f64| align.clamp(-1.0, 1.0) * free / 2.0;
+        let dx = dx + aligned(self.align_x, w - sw * scale_x);
+        let dy = dy + aligned(self.align_y, h - sh * scale_y);
         let horizontal = visible(picture.width(), width, scale_x, dx);
         let vertical = visible(picture.height(), height, scale_y, dy);
 
@@ -196,6 +203,25 @@ mod tests {
         let fill = with(Scaling::Fill).apply(&halves(100, 100), 480, 128);
         assert_eq!(fill.get_pixel(0, 0), &RED);
         assert_eq!(fill.get_pixel(479, 127), &GREEN);
+    }
+
+    #[test]
+    fn alignment_picks_the_visible_part_or_the_side() {
+        let t = |scaling, align_x| Transform {
+            align_x,
+            ..with(scaling)
+        };
+        // Overflow: only one half is visible.
+        let left = t(Scaling::CenterCrop, -1.0).apply(&halves(1000, 128), 480, 128);
+        assert!(left.pixels().all(|p| p == &RED));
+        let right = t(Scaling::CenterCrop, 1.0).apply(&halves(1000, 128), 480, 128);
+        assert!(right.pixels().all(|p| p == &GREEN));
+        // Bars: the picture moves to the side.
+        let left = t(Scaling::Fit, -1.0).apply(&halves(100, 100), 480, 128);
+        assert_eq!(left.get_pixel(0, 64), &RED);
+        assert_eq!(left.get_pixel(129, 64), &BACK);
+        let right = t(Scaling::Fit, 1.0).apply(&halves(100, 100), 480, 128);
+        assert_eq!(right.get_pixel(479, 64), &GREEN);
     }
 
     #[test]

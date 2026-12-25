@@ -5,6 +5,7 @@
 //! sites and ports cannot read, and sends it explicitly, so a foreign page cannot
 //! act in the user's name.
 
+use std::collections::HashMap;
 use std::io;
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
@@ -30,6 +31,7 @@ use ttpal::controller::Controller;
 use ttpal::devices::{DisplayCapabilities, DisplayShape, EncodedFrame};
 use ttpal::media::transform::Rotation;
 use ttpal::media::{MediaReader, RenderOptions};
+use ttpal::sensors::Sensor;
 use ttpal::system;
 
 use super::library::{self, Library};
@@ -288,9 +290,10 @@ fn check_media(path: &Path) -> Result<(), String> {
         height: 16,
         shape: DisplayShape::Rectangle,
         brightness: false,
+        coolant: false,
         max_frame_bytes: usize::MAX,
     };
-    MediaReader::open(path, RenderOptions::default(), small)
+    MediaReader::open(Some(path), RenderOptions::default(), small)
         .and_then(|mut reader| reader.next_frame(|_| true))
         .map(|_| ())
         .map_err(|e| format!("This file cannot be shown: {e}"))
@@ -305,12 +308,15 @@ async fn socket(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Res
 #[derive(Debug, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Command {
-    /// The display whose pictures the page wants to see.
+    /// The displays whose pictures the page wants to see, and whether it shows
+    /// sensor values.
     Watch {
-        device: Option<String>,
+        devices: Vec<String>,
+        sensors: bool,
     },
     /// Preview unsaved changes; without a configuration the preview ends.
     Draft {
+        device: String,
         config: Option<DeviceConfig>,
     },
     Apply {
@@ -341,10 +347,12 @@ enum Command {
 
 struct Session {
     state: AppState,
-    watched: Option<String>,
-    preview: Option<Preview>,
-    /// The last picture sent to the page.
-    shown: Option<EncodedFrame>,
+    watched: Vec<String>,
+    sensors: bool,
+    /// Unsaved changes of one display.
+    preview: Option<(String, Preview)>,
+    /// The last picture sent to the page, by device ID.
+    shown: HashMap<String, EncodedFrame>,
 }
 
 async fn session(mut socket: WebSocket, state: AppState) {
@@ -358,9 +366,10 @@ async fn session(mut socket: WebSocket, state: AppState) {
     }
     let mut session = Session {
         state,
-        watched: None,
+        watched: Vec::new(),
+        sensors: false,
         preview: None,
-        shown: None,
+        shown: HashMap::new(),
     };
     let mut ticks = interval(PREVIEW_INTERVAL);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -389,7 +398,7 @@ async fn session(mut socket: WebSocket, state: AppState) {
                     messages.push(Message::text(session.state_json()));
                 }
                 count = (count + 1) % STATE_EVERY;
-                messages.extend(session.picture());
+                messages.extend(session.pictures());
             }
         }
         for message in messages {
@@ -404,28 +413,30 @@ impl Session {
     fn handle(&mut self, command: Command) -> Result<(), String> {
         let controller = &self.state.controller;
         match command {
-            Command::Watch { device } => {
-                self.watched = device;
+            Command::Watch { devices, sensors } => {
+                self.watched = devices;
+                self.sensors = sensors;
                 self.preview = None;
-                self.shown = None;
+                self.shown.clear();
             }
-            Command::Draft { config: None } => {
+            Command::Draft { config: None, .. } => {
                 self.preview = None;
-                self.shown = None;
+                self.shown.clear();
             }
             Command::Draft {
+                device: id,
                 config: Some(config),
             } => {
                 let config = self.with_path(config)?;
                 let cache = controller.settings().cache_mb;
-                if let Some(preview) = &mut self.preview {
+                if let Some((_, preview)) = self.preview.as_mut().filter(|(d, _)| *d == id) {
                     preview.update(&config, cache);
-                } else if let Some(id) = &self.watched
-                    && let Some(device) = controller.devices().iter().find(|d| d.id == *id)
-                {
-                    let preview = Preview::start(device.capabilities, &config, cache);
-                    self.preview = Some(preview.map_err(|e| format!("No preview: {e}"))?);
-                    self.shown = None;
+                } else if let Some(device) = controller.device(&id) {
+                    let preview =
+                        Preview::start(device.capabilities, &config, cache, controller.sensors());
+                    let preview = preview.map_err(|e| format!("No preview: {e}"))?;
+                    self.preview = Some((id, preview));
+                    self.shown.clear();
                 }
             }
             Command::Apply { device, config } => {
@@ -434,10 +445,10 @@ impl Session {
                 }
                 controller.apply(&device, self.with_path(config)?);
                 self.preview = None;
-                self.shown = None;
+                self.shown.clear();
             }
             Command::Play { device } => {
-                let paused = |s: &ttpal::player::Status| s.playing.is_some() && s.paused;
+                let paused = |s: &ttpal::player::Status| s.playing && s.paused;
                 let devices = controller.devices();
                 match devices.iter().find(|d| d.id == device) {
                     Some(d) if paused(&d.status) => controller.set_paused(&device, false),
@@ -500,12 +511,13 @@ impl Session {
                 json!({
                     "id": d.id,
                     "name": d.name,
+                    "kind": d.kind,
                     "width": d.capabilities.width,
                     "height": d.capabilities.height,
                     "round": d.capabilities.shape == DisplayShape::Circle,
                     "brightness": d.capabilities.brightness,
                     "connected": s.connected,
-                    "playing": s.playing.is_some(),
+                    "playing": s.playing,
                     "paused": s.paused,
                     "sent": s.sent,
                     "skipped": s.skipped,
@@ -514,9 +526,24 @@ impl Session {
                 })
             })
             .collect();
-        let preview_error = self.preview.as_ref().and_then(|p| p.status().media_error);
+        let preview_error = self
+            .preview
+            .as_ref()
+            .and_then(|(_, p)| p.status().media_error);
+        // Reading a value keeps its sensor active, so only visible ones are read.
+        let sensors = self.sensors.then(|| {
+            let sensors = controller.sensors();
+            json!({
+                "values": Sensor::ALL.map(|s| (s, sensors.read(s)))
+                    .into_iter()
+                    .map(|(s, value)| json!([s, value]))
+                    .collect::<Vec<_>>(),
+                "hardware": sensors.hardware(),
+            })
+        });
         json!({
             "type": "state",
+            "sensors": sensors,
             "version": env!("CARGO_PKG_VERSION"),
             "vendor_running": controller.vendor_running(),
             "notice": controller.notice(),
@@ -531,33 +558,44 @@ impl Session {
         .to_string()
     }
 
-    /// The current picture, if it is new: one byte with the quarter turns the
-    /// picture was given for the hardware, then the JPEG.
-    fn picture(&mut self) -> Option<Message> {
-        let id = self.watched.as_deref()?;
-        let (frame, orientation) = match &self.preview {
-            Some(preview) => (preview.status().frame, preview.orientation()),
-            None => {
-                let device = self.state.controller.device(id)?;
-                (device.status.frame, device.config.orientation)
+    /// The current pictures, if they are new: one byte with the quarter turns the
+    /// picture was given for the hardware, the length of the device ID, the ID,
+    /// and the JPEG.
+    fn pictures(&mut self) -> Vec<Message> {
+        let mut messages = Vec::new();
+        for id in &self.watched {
+            let (frame, orientation) = match &self.preview {
+                Some((device, preview)) if device == id => {
+                    (preview.status().frame, preview.orientation())
+                }
+                _ => match self.state.controller.device(id) {
+                    Some(device) => (device.status.frame, device.config.orientation),
+                    None => continue,
+                },
+            };
+            let Some(frame) = frame else {
+                continue;
+            };
+            let same = |shown: &EncodedFrame| Arc::ptr_eq(&shown.jpeg, &frame.jpeg);
+            if self.shown.get(id).is_some_and(same) {
+                continue;
             }
-        };
-        let frame = frame?;
-        let same = |shown: &EncodedFrame| Arc::ptr_eq(&shown.jpeg, &frame.jpeg);
-        if self.shown.as_ref().is_some_and(same) {
-            return None;
+            let turns = match orientation {
+                Rotation::R0 => 0,
+                Rotation::R90 => 1,
+                Rotation::R180 => 2,
+                Rotation::R270 => 3,
+            };
+            let Ok(length) = u8::try_from(id.len()) else {
+                continue;
+            };
+            let mut message = vec![turns, length];
+            message.extend_from_slice(id.as_bytes());
+            message.extend_from_slice(&frame.jpeg);
+            self.shown.insert(id.clone(), frame);
+            messages.push(Message::binary(message));
         }
-        let turns = match orientation {
-            Rotation::R0 => 0,
-            Rotation::R90 => 1,
-            Rotation::R180 => 2,
-            Rotation::R270 => 3,
-        };
-        let mut message = Vec::with_capacity(frame.jpeg.len() + 1);
-        message.push(turns);
-        message.extend_from_slice(&frame.jpeg);
-        self.shown = Some(frame);
-        Some(Message::binary(message))
+        messages
     }
 }
 
@@ -608,9 +646,9 @@ mod tests {
     #[test]
     fn commands_match_the_page() {
         for text in [
-            r#"{"cmd":"watch","device":"a"}"#,
-            r#"{"cmd":"draft"}"#,
-            r#"{"cmd":"draft","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"}}}}"#,
+            r#"{"cmd":"watch","devices":["a"],"sensors":true}"#,
+            r#"{"cmd":"draft","device":"a"}"#,
+            r#"{"cmd":"draft","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlays":[{"sensor":"gpu_load","align":"left"}]}}}"#,
             r#"{"cmd":"apply","device":"a","config":{"profile":{"transform":{"scaling":"center_crop"}}}}"#,
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,
