@@ -1,5 +1,11 @@
 # Development status
 
+Up to 0.1.0-alpha.4 the program was called TTPal. 0.1.0-alpha.5 closes and removes it,
+and takes over its settings, media and automatic start (`config::adopt_old_data`,
+`autostart::adopt_old`, `shell::quit_old`, `CurStepChanged` in the installer). Programs
+that use the API must send `X-Omni-LCD-Lease` instead of `X-TTPal-Lease`.
+`scripts/test-installer.ps1` checks the update on GitHub for every release.
+
 ## Milestone 0 - Research and verification: done, except cooling under load
 
 - Researched public implementations and licenses, and enumerated both LCDs. See
@@ -15,7 +21,7 @@ Implemented:
 - `src/encoder.rs`, `src/patterns.rs`: 4:4:4 JPEG, test patterns, animation.
 - `src/benchmark.rs`: fixed schedule, drops late frames, stops after 5
   consecutive failures.
-- `src/bin/ttpal-cli.rs`: `devices`, `inspect`, `test-pattern`, `image`,
+- `src/bin/omni-lcd-cli.rs`: `devices`, `inspect`, `test-pattern`, `image`,
   `benchmark` (alias `animate`).
 
 Tests performed (2026-12-25):
@@ -70,7 +76,7 @@ simulated display.
   egui window and a version for the browser are in the history.
 - The window only exists while it is open. Closing it ends all WebView2 processes;
   while it is open they take several hundred MB.
-- `TTPAL_DATA_DIR` starts a separate copy with its own data, for tests.
+- `OMNI_LCD_DATA_DIR` starts a separate copy with its own data, for tests.
 - Dashboard, display pages grouped by kind, live preview,
   cropping with the mouse, orientation per display, media library.
 
@@ -92,7 +98,7 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 - Changes go to the display at once, without restarting the animation unless the
   picture itself changes, and are saved shortly after the last one. Checked on both
   LCDs, with undo. The preview for a display that is not connected is not tested.
-- CPU temperature needs a kernel driver. TTPal reads it from the shared memory of
+- CPU temperature needs a kernel driver. Omni LCD reads it from the shared memory of
   AIDA64 instead; tested with simulated memory, not with AIDA64 itself yet. The AMD
   Ryzen Master SDK is no option: it needs a signed agreement and administrator rights.
 - Sections can have a background: a color or the blurred picture, with transparency.
@@ -116,7 +122,7 @@ Checked on both LCDs (2026-12-25) with the release build:
   display without permission, second program, wrong lease, broken and oversized
   pictures, too many requests.
 - The profile returned after release, expiry, a lost stream, *Play* in the window
-  and removed access. TTPal exits normally during a stream.
+  and removed access. Omni LCD exits normally during a stream.
 - Three.js in Chrome to the round LCD: 30 FPS sent for 20 s with the page in the
   background. With a GIF on the panel and the window open: 13.8% of one core, 75 MB.
   With very detailed pictures: 25.3%.
@@ -129,10 +135,10 @@ connections are not limited. Long streams are not tested.
 
 ## Installer: usable
 
-- `installer/ttpal.iss` (Inno Setup 6), per user, no administrator rights. It asks
-  before it closes a running TTPal, has a box for starting with Windows, and keeps
+- `installer/omni-lcd.iss` (Inno Setup 6), per user, no administrator rights. It asks
+  before it closes a running Omni LCD, has a box for starting with Windows, and keeps
   the current choice on updates. Removal keeps settings and media unless asked.
-- `ttpal.exe --quit` ends the running instance normally and waits for it.
+- `omni-lcd.exe --quit` ends the running instance normally and waits for it.
 - Checked by hand: answering No and Yes, closing a version without `--quit`,
   updating, ticking and clearing the box, removal. Not signed.
 

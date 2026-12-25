@@ -372,7 +372,7 @@ impl State {
         player.set_overlay(profile.overlay.clone(), profile.quality);
     }
 
-    /// Two programs writing to one LCD would mix their packets, so TTPal lets go
+    /// Two programs writing to one LCD would mix their packets, so Omni LCD lets go
     /// of the displays while TT RGB PLUS runs.
     fn set_vendor_running(&mut self, running: bool) {
         if running != self.vendor_running {

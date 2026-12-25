@@ -1,4 +1,4 @@
-//! TTPal core library: Thermaltake LCD discovery, communication and test tooling.
+//! Omni LCD core library: Thermaltake LCD discovery, communication and test tooling.
 
 pub mod benchmark;
 pub mod config;

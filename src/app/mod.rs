@@ -6,6 +6,7 @@ pub mod logging;
 pub mod panel;
 pub mod preview;
 pub mod report;
+pub mod request;
 pub mod shell;
 pub mod tray;
 pub mod window;

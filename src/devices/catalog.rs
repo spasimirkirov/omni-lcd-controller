@@ -1,5 +1,5 @@
 //! The list of known displays in `devices/devices.json`. It informs people and tools
-//! only: an entry never makes TTPal send anything. That needs a driver, and a test
+//! only: an entry never makes Omni LCD send anything. That needs a driver, and a test
 //! keeps both in agreement.
 
 use std::sync::OnceLock;
@@ -49,12 +49,19 @@ pub struct Device {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// Works in TTPal.
+    /// Works in Omni LCD.
     Supported,
     /// The protocol is understood, but there is no driver.
     Known,
     /// Someone described the display and asked for support.
     Requested,
+}
+
+impl Device {
+    /// `264A:233C`
+    pub fn usb_id(&self) -> String {
+        format!("{}:{}", self.usb.vendor_id, self.usb.product_id)
+    }
 }
 
 /// IDs are four hexadecimal digits in capitals.

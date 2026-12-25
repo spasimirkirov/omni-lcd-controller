@@ -117,3 +117,6 @@ pre { background: var(--side); padding: 14px; border-radius: 8px; overflow: auto
 .program { border-top: 1px solid var(--line, #2a2f38); padding: 10px 0; }
 .problem { color: var(--bad); }
 input[type="text"][readonly] { font-family: Consolas, monospace; flex: 1; }
+#sidebar [data-page="request"] { margin-top: 10px; color: var(--muted); }
+#sidebar [data-page="request"].on { color: var(--accent); }
+.grid .row > input[type="text"] { flex: 1; max-width: 420px; }

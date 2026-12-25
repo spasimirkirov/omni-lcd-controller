@@ -1,4 +1,4 @@
-//! TTPal desktop application: a tray icon, the display workers and a window.
+//! Omni LCD desktop application: a tray icon, the display workers and a window.
 #![windows_subsystem = "windows"]
 
 mod app;
@@ -11,10 +11,10 @@ use std::time::Duration;
 use app::library::Library;
 use app::panel::{self, Panel};
 use app::shell::{self, Instance};
-use app::{logging, tray, window};
+use app::{autostart, logging, tray, window};
+use omni_lcd::config;
+use omni_lcd::controller::Controller;
 use tauri::{Manager, RunEvent};
-use ttpal::config;
-use ttpal::controller::Controller;
 
 fn main() -> ExitCode {
     if std::env::args().any(|a| a == shell::QUIT_ARG) {
@@ -29,14 +29,31 @@ fn main() -> ExitCode {
     let Some(instance) = Instance::acquire() else {
         return ExitCode::SUCCESS;
     };
+    if !shell::quit_old(Duration::from_secs(10)) {
+        shell::error_box(
+            "TTPal, the earlier version of this program, is still running. Exit it first.",
+        );
+        return ExitCode::FAILURE;
+    }
+    let adopted = config::adopt_old_data();
     let directory = config::data_dir();
     logging::start(&directory.join("logs"));
-    log::info!("TTPal {} started", env!("CARGO_PKG_VERSION"));
+    log::info!("Omni LCD {} started", env!("CARGO_PKG_VERSION"));
+    match adopted {
+        Ok(true) => log::info!("took over the settings of TTPal"),
+        Ok(false) => {}
+        Err(e) => log::error!("cannot take over the settings of TTPal: {e}"),
+    }
+    if std::env::var_os(config::DATA_DIR_VARIABLE).is_none()
+        && let Err(e) = autostart::adopt_old()
+    {
+        log::error!("cannot take over the automatic start of TTPal: {e}");
+    }
     if let Err(e) = run(instance, &directory) {
         log::error!("{e:#}");
         shell::error_box(&format!("{e:#}"));
     }
-    log::info!("TTPal stopped");
+    log::info!("Omni LCD stopped");
     ExitCode::SUCCESS
 }
 
@@ -56,6 +73,8 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             panel::state,
             panel::pictures,
             panel::diagnostics,
+            panel::unlisted,
+            panel::request_display,
             panel::media,
             panel::add_media,
             panel::add_app,
@@ -79,7 +98,7 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
         if matches!(event, RunEvent::Exit) {
             app.state::<Panel>().stop_server();
         }
-        // Closing the window leaves TTPal running next to the clock.
+        // Closing the window leaves Omni LCD running next to the clock.
         if let RunEvent::ExitRequested {
             code: None, api, ..
         } = event

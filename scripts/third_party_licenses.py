@@ -44,7 +44,7 @@ for package in sorted((packages[i] for i in seen - {root}), key=lambda p: (p["na
         texts.setdefault(text, []).append(name)
 
 with open(sys.argv[1], "w", encoding="utf-8", newline="\n") as out:
-    out.write("TTPal includes the following open-source packages.\n")
+    out.write("Omni LCD includes the following open-source packages.\n")
     if missing:
         out.write("\nPackages without a licence file; their licence is named in brackets:\n")
         out.writelines(f"  {line}\n" for line in missing)

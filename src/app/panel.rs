@@ -5,22 +5,22 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use omni_lcd::config::{App, DeviceConfig, Settings};
+use omni_lcd::controller::Controller;
+use omni_lcd::devices::{DisplayCapabilities, DisplayShape, EncodedFrame};
+use omni_lcd::media::transform::Rotation;
+use omni_lcd::media::{MediaReader, RenderOptions};
+use omni_lcd::sensors::Sensor;
+use omni_lcd::system;
 use serde::Deserialize;
 use serde_json::json;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
-use ttpal::config::{App, DeviceConfig, Settings};
-use ttpal::controller::Controller;
-use ttpal::devices::{DisplayCapabilities, DisplayShape, EncodedFrame};
-use ttpal::media::transform::Rotation;
-use ttpal::media::{MediaReader, RenderOptions};
-use ttpal::sensors::Sensor;
-use ttpal::system;
 
 use super::api::{self, Server};
 use super::library::{self, Library};
 use super::preview::Preview;
-use super::{autostart, report, shell};
+use super::{autostart, report, request, shell};
 
 const MAX_UPLOAD: usize = 128 * 1024 * 1024;
 
@@ -59,7 +59,7 @@ impl Panel {
         *server = None;
         let api = self.controller.api();
         if api.enabled {
-            let directory = ttpal::config::data_dir().join("guest");
+            let directory = omni_lcd::config::data_dir().join("guest");
             *server = Some(Server::start(
                 self.controller.clone(),
                 api.port,
@@ -105,6 +105,23 @@ pub fn pictures(panel: State<'_, Panel>) -> Response {
 #[tauri::command(async)]
 pub fn diagnostics(panel: State<'_, Panel>) -> String {
     report::text(&panel.controller)
+}
+
+/// Connected devices that could be a display without support.
+#[tauri::command(async)]
+pub fn unlisted() -> Result<Response, String> {
+    request::candidates().map(|v| Response::new(v.to_string()))
+}
+
+/// Opens the form for a display request in the browser. The answer is `false` when
+/// the report was too long and must be pasted there.
+#[tauri::command(async)]
+pub fn request_display(answers: request::Answers) -> Result<bool, String> {
+    let (address, complete) = request::address(&answers);
+    match shell::open_url(&address) {
+        true => Ok(complete),
+        false => Err("Cannot open the browser.".into()),
+    }
 }
 
 #[tauri::command(async)]
@@ -283,13 +300,17 @@ pub enum Command {
 pub enum Link {
     Donate,
     Source,
+    Guide,
 }
 
 impl Link {
     fn address(self) -> &'static str {
         match self {
             Self::Donate => "https://ko-fi.com/skirov",
-            Self::Source => "https://github.com/spasimirkirov/ttpal",
+            Self::Source => "https://github.com/spasimirkirov/omni-lcd-controller",
+            Self::Guide => {
+                "https://github.com/spasimirkirov/omni-lcd-controller/blob/main/docs/ADD_A_DISPLAY.md"
+            }
         }
     }
 }
@@ -312,7 +333,7 @@ impl Panel {
             }
             Command::Save => controller.save_changes(),
             Command::Play { device } => {
-                let paused = |s: &ttpal::player::Status| s.playing && s.paused;
+                let paused = |s: &omni_lcd::player::Status| s.playing && s.paused;
                 let devices = controller.devices();
                 match devices.iter().find(|d| d.id == device) {
                     Some(d) if paused(&d.status) => controller.set_paused(&device, false),
@@ -426,7 +447,7 @@ impl Panel {
         });
         json!({
             "sensors": sensors,
-            "cpu_temperature": ttpal::sensors::aida64::available(),
+            "cpu_temperature": omni_lcd::sensors::aida64::available(),
             "api": {
                 "enabled": api.enabled,
                 "port": api.port,
@@ -567,6 +588,7 @@ mod tests {
             r#"{"cmd":"remove_app","id":"a"}"#,
             r#"{"cmd":"open_link","link":"donate"}"#,
             r#"{"cmd":"open_link","link":"source"}"#,
+            r#"{"cmd":"open_link","link":"guide"}"#,
         ] {
             serde_json::from_str::<Command>(text).unwrap_or_else(|e| panic!("{text}: {e}"));
         }

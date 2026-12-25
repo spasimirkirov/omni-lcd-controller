@@ -334,7 +334,7 @@ pub(crate) mod tests {
 
     impl TempFile {
         pub(crate) fn new(name: &str, bytes: &[u8]) -> Self {
-            let name = format!("ttpal-test-{}-{name}", std::process::id());
+            let name = format!("omni-lcd-test-{}-{name}", std::process::id());
             let path = std::env::temp_dir().join(name);
             std::fs::write(&path, bytes).unwrap();
             Self(path)

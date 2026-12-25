@@ -3,7 +3,7 @@
 
 use image::codecs::gif::{GifEncoder, Repeat};
 use image::{Delay, DynamicImage, Frame};
-use ttpal::patterns;
+use omni_lcd::patterns;
 
 fn main() -> anyhow::Result<()> {
     let mut args = std::env::args().skip(1);

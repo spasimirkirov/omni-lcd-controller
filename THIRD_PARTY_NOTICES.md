@@ -2,7 +2,7 @@
 
 ## Protocol research
 
-TTPal contains no code from the projects listed in
+Omni LCD contains no code from the projects listed in
 [docs/research/thermaltake-lcd-protocol.md](docs/research/thermaltake-lcd-protocol.md).
 Thanks to their authors for documenting the protocol.
 

@@ -2,8 +2,8 @@
 
 use std::fmt::Write;
 
-use ttpal::controller::Controller;
-use ttpal::system;
+use omni_lcd::controller::Controller;
+use omni_lcd::system;
 
 use super::logging;
 
@@ -13,7 +13,7 @@ pub fn text(controller: &Controller) -> String {
     let mut out = String::new();
     let _ = writeln!(
         out,
-        "TTPal {}\nWindows {}\nWorking set {:.1} MB, CPU time {:.1} s\nTT RGB PLUS running: {}",
+        "Omni LCD {}\nWindows {}\nWorking set {:.1} MB, CPU time {:.1} s\nTT RGB PLUS running: {}",
         env!("CARGO_PKG_VERSION"),
         windows_version(),
         system::working_set() as f64 / 1e6,

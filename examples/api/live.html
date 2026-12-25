@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
-  Streams a Three.js scene to a TTPal display.
+  Streams a Three.js scene to an Omni LCD display.
 
-  1. In TTPal: Settings, Other programs. Turn the access on, enter
+  1. In Omni LCD: Settings, Other programs. Turn the access on, enter
      http://localhost:8000 as the web page, and create a token.
   2. In this folder: python -m http.server 8000 --bind 127.0.0.1
   3. Open http://localhost:8000/live.html and enter the token.
@@ -11,7 +11,7 @@
 -->
 <html lang="en">
 <meta charset="utf-8">
-<title>TTPal live example</title>
+<title>Omni LCD live example</title>
 <style>
   body { font: 15px system-ui; background: #14171c; color: #e6e9ef; padding: 24px; }
   input { width: 34em; max-width: 90%; }
@@ -26,7 +26,7 @@
 </script>
 <script type="module">
 import * as THREE from "three";
-import { TTPal } from "./ttpal.js";
+import { OmniLcd } from "./omni-lcd.js";
 
 const $ = (id) => document.getElementById(id);
 const say = (text) => { $("status").textContent = text; };
@@ -55,12 +55,12 @@ function makeScene(width, height) {
   };
 }
 
-let ttpal, stream, view;
+let lcd, stream, view;
 $("start").onclick = async () => {
   try {
-    if (!ttpal || !$("device").value) {
-      ttpal = new TTPal($("token").value.trim());
-      const { devices } = await ttpal.devices();
+    if (!lcd || !$("device").value) {
+      lcd = new OmniLcd($("token").value.trim());
+      const { devices } = await lcd.devices();
       $("device").replaceChildren(...devices.map((d) => new Option(`${d.name} (${d.width}x${d.height})`, d.id)));
       $("start").textContent = "Start";
       return say("Choose a display and press Start.");
@@ -70,7 +70,7 @@ $("start").onclick = async () => {
       return;
     }
     const id = $("device").value;
-    stream = await ttpal.stream(id, { source: "Live example" });
+    stream = await lcd.stream(id, { source: "Live example" });
     view = makeScene(stream.width, stream.height);
     document.querySelector("canvas")?.remove();
     document.body.append(view.canvas);

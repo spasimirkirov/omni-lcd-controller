@@ -2,17 +2,17 @@
 
 use std::sync::Arc;
 
+use omni_lcd::controller::Controller;
 use tauri::AppHandle;
 use tauri::image::Image;
 use tauri::menu::MenuBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use ttpal::controller::Controller;
 
 use super::{icon, window};
 
 pub fn create(app: &AppHandle, controller: Arc<Controller>) -> tauri::Result<()> {
     let menu = MenuBuilder::new(app)
-        .text("open", "Open TTPal")
+        .text("open", "Open Omni LCD")
         .separator()
         .text("pause", "Pause all displays")
         .text("resume", "Resume all displays")
@@ -23,7 +23,7 @@ pub fn create(app: &AppHandle, controller: Arc<Controller>) -> tauri::Result<()>
         .text("exit", "Exit")
         .build()?;
     TrayIconBuilder::new()
-        .tooltip("TTPal")
+        .tooltip("Omni LCD Controller")
         .icon(Image::new_owned(icon::pixels(), icon::SIZE, icon::SIZE))
         .menu(&menu)
         .show_menu_on_left_click(false)

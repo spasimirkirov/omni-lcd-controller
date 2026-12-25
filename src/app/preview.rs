@@ -4,11 +4,13 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ttpal::config::DeviceConfig;
-use ttpal::devices::{DisplayCapabilities, DisplayDriver, DriverError, EncodedFrame, FrameReceipt};
-use ttpal::media::transform::Rotation;
-use ttpal::player::{Player, Status};
-use ttpal::sensors::Sensors;
+use omni_lcd::config::DeviceConfig;
+use omni_lcd::devices::{
+    DisplayCapabilities, DisplayDriver, DriverError, EncodedFrame, FrameReceipt,
+};
+use omni_lcd::media::transform::Rotation;
+use omni_lcd::player::{Player, Status};
+use omni_lcd::sensors::Sensors;
 
 struct Screen(DisplayCapabilities);
 

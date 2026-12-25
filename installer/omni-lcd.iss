@@ -1,17 +1,17 @@
-; Installer for TTPal. Built by scripts/package.sh, which passes AppVersion
+; Installer for Omni LCD. Built by scripts/package.sh, which passes AppVersion
 ; (for example 0.1.0-alpha.1) and Source (the folder with the files).
 
 #define NumericVersion Pos("-", AppVersion) > 0 ? Copy(AppVersion, 1, Pos("-", AppVersion) - 1) : AppVersion
 
 [Setup]
-AppId={{6D0C1F0E-6B0B-4C39-9C0B-6E0D5B0F7A41}
-AppName=TTPal
+AppId={{B7C1E3A2-52D4-4E0B-9A6F-3C8D17F0A5E4}
+AppName=Omni LCD Controller
 AppVersion={#AppVersion}
-AppPublisher=TTPal contributors
+AppPublisher=Omni LCD Controller contributors
 VersionInfoVersion={#NumericVersion}
 ; For the current user only, so no administrator rights are needed.
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\TTPal
+DefaultDirName={autopf}\Omni LCD Controller
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 ArchitecturesAllowed=x64compatible
@@ -19,43 +19,41 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 OutputDir=..\dist
 SetupIconFile=..\assets\icon.ico
-UninstallDisplayIcon={app}\ttpal.exe
-UninstallDisplayName=TTPal
+UninstallDisplayIcon={app}\omni-lcd.exe
+UninstallDisplayName=Omni LCD Controller
 WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
-; The code below asks about a running TTPal and closes it.
+; The code below asks about a running Omni LCD and closes it.
 CloseApplications=no
 ; The registry decides whether the box is ticked, see CurPageChanged.
 UsePreviousTasks=no
 
 [Tasks]
-Name: "autostart"; Description: "Start TTPal with &Windows (stays next to the clock)"; Flags: unchecked
+Name: "autostart"; Description: "Start Omni LCD with &Windows (stays next to the clock)"; Flags: unchecked
 Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion
 
-[InstallDelete]
-; Left over from 0.1.0-alpha.1, which used a page in the browser.
-Type: files; Name: "{localappdata}\TTPal\panel-token"
-
 [Icons]
-Name: "{autoprograms}\TTPal"; Filename: "{app}\ttpal.exe"
-Name: "{autodesktop}\TTPal"; Filename: "{app}\ttpal.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Omni LCD Controller"; Filename: "{app}\omni-lcd.exe"
+Name: "{autodesktop}\Omni LCD Controller"; Filename: "{app}\omni-lcd.exe"; Tasks: desktopicon
 
 [Registry]
-; The same entry as "Launch with Windows" in the settings of TTPal.
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TTPal"; ValueData: """{app}\ttpal.exe"" --background"; Tasks: autostart
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "TTPal"; Flags: deletevalue; Tasks: not autostart
+; The same entry as "Launch with Windows" in the settings of Omni LCD.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Omni LCD Controller"; ValueData: """{app}\omni-lcd.exe"" --background"; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "Omni LCD Controller"; Flags: deletevalue; Tasks: not autostart
 
 [Run]
-Filename: "{app}\ttpal.exe"; Description: "Start TTPal"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\omni-lcd.exe"; Description: "Start Omni LCD"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   SYNCHRONIZE = $00100000;
+  { Up to 0.1.0-alpha.4 the program was called TTPal and had its own entry. }
+  OldUninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D0C1F0E-6B0B-4C39-9C0B-6E0D5B0F7A41}_is1';
 
 var
   TasksPrepared: Boolean;
@@ -80,30 +78,35 @@ end;
 function InitializeSetup: Boolean;
 begin
   Result := HasWebView2 or (SuppressibleMsgBox(
-    'TTPal needs the Microsoft Edge WebView2 Runtime for its window, and this computer does not have it.' + #13#10#13#10 +
+    'Omni LCD needs the Microsoft Edge WebView2 Runtime for its window, and this computer does not have it.' + #13#10#13#10 +
     'You can get it from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2' + #13#10#13#10 +
     'Do you want to continue anyway?', mbConfirmation, MB_YESNO, IDYES) = IDYES);
 end;
 
-{ TTPal keeps this event open while it runs. }
-function IsRunning: Boolean;
+{ Omni LCD keeps this event open while it runs. }
+function HasEvent(Name: String): Boolean;
 var
   Event: THandle;
 begin
-  Event := OpenEvent(SYNCHRONIZE, False, 'Local\TTPal.Open');
+  Event := OpenEvent(SYNCHRONIZE, False, Name);
   Result := Event <> 0;
   if Result then
     CloseHandle(Event);
 end;
 
-{ Asks a running TTPal to exit. Versions that do not know the request, or do
+function IsRunning: Boolean;
+begin
+  Result := HasEvent('Local\OmniLCD.Open') or HasEvent('Local\TTPal.Open');
+end;
+
+{ Asks a running Omni LCD to exit. Versions that do not know the request, or do
   not react in time, are ended by Windows. }
 function CloseRunning(Program_: String): Boolean;
 var
   Code, I: Integer;
 begin
   if not Exec(Program_, '--quit', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ttpal.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM omni-lcd.exe /IM ttpal.exe', '', SW_HIDE, ewWaitUntilTerminated, Code);
   for I := 1 to 30 do begin
     if not IsRunning then
       break;
@@ -117,26 +120,40 @@ begin
   Result := True;
   if (PageID <> wpReady) or not IsRunning then
     exit;
-  Result := SuppressibleMsgBox('TTPal is running.' + #13#10#13#10 +
+  Result := SuppressibleMsgBox('Omni LCD is running.' + #13#10#13#10 +
     'Do you want to close it and continue with the installation?',
     mbConfirmation, MB_YESNO, IDYES) = IDYES;
   if Result then begin
-    ExtractTemporaryFile('ttpal.exe');
-    Result := CloseRunning(ExpandConstant('{tmp}\ttpal.exe'));
+    ExtractTemporaryFile('omni-lcd.exe');
+    Result := CloseRunning(ExpandConstant('{tmp}\omni-lcd.exe'));
     if not Result then
-      SuppressibleMsgBox('TTPal could not be closed. Exit it from its icon next to the clock and try again.',
+      SuppressibleMsgBox('Omni LCD could not be closed. Exit it from its icon next to the clock and try again.',
         mbError, MB_OK, IDOK);
   end;
 end;
 
 procedure CurPageChanged(PageID: Integer);
 begin
-  { An update keeps the current choice, also when it was made in TTPal. }
+  { An update keeps the current choice, also when it was made in Omni LCD. }
   if (PageID = wpSelectTasks) and not TasksPrepared then begin
     TasksPrepared := True;
-    if RegValueExists(HKCU, RunKey, 'TTPal') then
+    if RegValueExists(HKCU, RunKey, 'Omni LCD Controller') or RegValueExists(HKCU, RunKey, 'TTPal') then
       WizardSelectTasks('autostart');
+    if FileExists(ExpandConstant('{autodesktop}\TTPal.lnk')) then
+      WizardSelectTasks('desktopicon');
   end;
+end;
+
+{ Removes TTPal. Its settings and media stay; the new program takes them over at
+  its first start. }
+procedure CurStepChanged(Step: TSetupStep);
+var
+  Program_: String;
+  Code: Integer;
+begin
+  if (Step = ssInstall) and RegQueryStringValue(HKCU, OldUninstallKey, 'UninstallString', Program_) then
+    if not Exec(RemoveQuotes(Program_), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+      Log('TTPal could not be removed.');
 end;
 
 function InitializeUninstall: Boolean;
@@ -144,10 +161,10 @@ begin
   Result := True;
   if not IsRunning then
     exit;
-  Result := SuppressibleMsgBox('TTPal is running.' + #13#10#13#10 +
+  Result := SuppressibleMsgBox('Omni LCD is running.' + #13#10#13#10 +
     'Do you want to close it and continue?', mbConfirmation, MB_YESNO, IDYES) = IDYES;
   if Result then
-    Result := CloseRunning(ExpandConstant('{app}\ttpal.exe'));
+    Result := CloseRunning(ExpandConstant('{app}\omni-lcd.exe'));
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);
@@ -156,10 +173,10 @@ var
 begin
   if Step <> usPostUninstall then
     exit;
-  RegDeleteValue(HKCU, RunKey, 'TTPal');
-  Data := ExpandConstant('{localappdata}\TTPal');
+  RegDeleteValue(HKCU, RunKey, 'Omni LCD Controller');
+  Data := ExpandConstant('{localappdata}\Omni LCD Controller');
   if DirExists(Data) and (SuppressibleMsgBox(
-    'Do you also want to delete your TTPal settings and media library?' + #13#10#13#10 + Data,
+    'Do you also want to delete your Omni LCD settings and media library?' + #13#10#13#10 + Data,
     mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDNO) = IDYES) then
     DelTree(Data, True, True, True);
 end;

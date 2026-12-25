@@ -19,7 +19,7 @@ static LOGGER: OnceLock<Logger> = OnceLock::new();
 pub fn start(directory: &Path) {
     let _ = fs::create_dir_all(directory);
     let logger = LOGGER.get_or_init(|| Logger {
-        path: directory.join("ttpal.log"),
+        path: directory.join("omni-lcd.log"),
         file: Mutex::new(None),
     });
     if log::set_logger(logger).is_ok() {
@@ -59,7 +59,7 @@ impl Logger {
 impl Log for Logger {
     fn enabled(&self, metadata: &Metadata) -> bool {
         // Libraries only report real problems.
-        metadata.target().starts_with("ttpal") || metadata.level() <= log::Level::Warn
+        metadata.target().starts_with("omni_lcd") || metadata.level() <= log::Level::Warn
     }
 
     fn log(&self, record: &Record) {

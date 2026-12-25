@@ -7,24 +7,24 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use ttpal::benchmark::{self, Report, percentile};
-use ttpal::devices::catalog;
-use ttpal::devices::discovery::{DiscoveredDevice, discover, survey};
-use ttpal::devices::thermaltake::ThermaltakeLcd;
-use ttpal::devices::thermaltake::protocol::{Command, coolant_temperature};
-use ttpal::devices::{DisplayDriver, EncodedFrame};
-use ttpal::media::RenderOptions;
-use ttpal::media::transform::{Rotation, Scaling, Transform};
-use ttpal::patterns::{self, Pattern};
-use ttpal::player::{Media, Player};
-use ttpal::sensors::Sensors;
-use ttpal::{encoder, system};
+use omni_lcd::benchmark::{self, Report, percentile};
+use omni_lcd::devices::catalog;
+use omni_lcd::devices::discovery::{DiscoveredDevice, discover, survey};
+use omni_lcd::devices::thermaltake::ThermaltakeLcd;
+use omni_lcd::devices::thermaltake::protocol::{Command, coolant_temperature};
+use omni_lcd::devices::{DisplayDriver, EncodedFrame};
+use omni_lcd::media::RenderOptions;
+use omni_lcd::media::transform::{Rotation, Scaling, Transform};
+use omni_lcd::patterns::{self, Pattern};
+use omni_lcd::player::{Media, Player};
+use omni_lcd::sensors::Sensors;
+use omni_lcd::{encoder, system};
 
 /// The panels are reported to fall back to their own screen without new frames.
 const STATIC_REFRESH: Duration = Duration::from_secs(1);
 
 #[derive(Parser)]
-#[command(version, about = "TTPal hardware prototype for Thermaltake LCDs")]
+#[command(version, about = "Omni LCD hardware prototype for Thermaltake LCDs")]
 struct Cli {
     #[command(subcommand)]
     command: Cmd,
@@ -386,7 +386,7 @@ fn report(entry: Option<(u16, u16)>) -> Result<()> {
         return Ok(());
     }
     println!(
-        "Report for a display request, ttpal-cli {}",
+        "Report for a display request, omni-lcd-cli {}",
         env!("CARGO_PKG_VERSION")
     );
     let mut last = None;

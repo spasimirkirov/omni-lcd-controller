@@ -66,7 +66,7 @@ pub fn render(pattern: Pattern, w: u32, h: u32, label: &str, font: Option<&FontV
         Pattern::Identify => {
             let mut img = solid([18, 22, 28]);
             let size = h as f32 / 5.0;
-            text(&mut img, font, "TTPal", size, 0.38, [0, 210, 255]);
+            text(&mut img, font, "Omni LCD", size, 0.38, [0, 210, 255]);
             text(&mut img, font, label, size * 0.55, 0.65, [255; 3]);
             img
         }

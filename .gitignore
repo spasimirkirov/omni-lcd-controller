@@ -1,4 +1,4 @@
-# Rust build output (Cargo.lock IS committed: TTPal is an application)
+# Rust build output (Cargo.lock IS committed: Omni LCD is an application)
 /target/
 **/*.rs.bk
 # Schemas that tauri-build generates

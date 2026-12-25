@@ -1,9 +1,9 @@
 //! The main window. It only exists while it is open, so a closed window costs
 //! no memory.
 
+use omni_lcd::config;
 use tauri::webview::Color;
 use tauri::{AppHandle, Manager, Theme, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use ttpal::config;
 
 use super::panel::Panel;
 
@@ -18,7 +18,7 @@ pub fn open(app: &AppHandle, page: Option<&'static str>) {
         if let Err(e) = show(&app, page) {
             log::error!("cannot open the window: {e}");
             super::shell::error_box(&format!(
-                "The window cannot be opened: {e}\n\nTTPal needs the Microsoft Edge WebView2 \
+                "The window cannot be opened: {e}\n\nOmni LCD needs the Microsoft Edge WebView2 \
                  Runtime, which is part of Windows 11. The displays keep working."
             ));
         }
@@ -37,7 +37,7 @@ fn show(app: &AppHandle, page: Option<&str>) -> tauri::Result<()> {
     }
     let url = format!("index.html#{}", page.unwrap_or_default());
     let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App(url.into()))
-        .title("TTPal")
+        .title("Omni LCD Controller")
         .inner_size(1240.0, 780.0)
         .min_inner_size(720.0, 480.0)
         .center()

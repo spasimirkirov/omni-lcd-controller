@@ -53,7 +53,7 @@ impl Sensor {
     }
 }
 
-/// Facts that do not change while TTPal runs.
+/// Facts that do not change while Omni LCD runs.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Hardware {
     pub cpu_name: Option<String>,
@@ -258,7 +258,7 @@ mod windows {
     }
 }
 
-/// Reading the CPU temperature needs a kernel driver, which TTPal does not have.
+/// Reading the CPU temperature needs a kernel driver, which Omni LCD does not have.
 /// AIDA64 has one and can share its values with other programs, as described under
 /// "External Applications" in its manual: XML text in shared memory.
 pub mod aida64 {
@@ -364,9 +364,9 @@ pub mod aida64 {
 
         #[test]
         fn shared_memory_is_read() {
-            assert!(Mapping::open("TTPal-test-missing").is_none());
+            assert!(Mapping::open("OmniLCD-test-missing").is_none());
             for wide in [false, true] {
-                let name = format!("TTPal-test-{}-{wide}", std::process::id());
+                let name = format!("OmniLCD-test-{}-{wide}", std::process::id());
                 let bytes: Vec<u8> = match wide {
                     true => XML.encode_utf16().flat_map(u16::to_le_bytes).collect(),
                     false => XML.into(),

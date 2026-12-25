@@ -1,11 +1,11 @@
 # Device list
 
-`devices.json` lists the displays known to TTPal with their technical data.
+`devices.json` lists the displays known to Omni LCD with their technical data.
 `devices.schema.json` describes the format; editors such as VS Code use it to check
 the file while you type.
 
 The list is information only. An entry with the status `requested` or `known` never
-makes TTPal send anything to that display: this needs a driver. A test compares all
+makes Omni LCD send anything to that display: this needs a driver. A test compares all
 `supported` entries with the drivers.
 
 | Display | USB ID | Category | Screen | Status |
@@ -15,7 +15,7 @@ makes TTPal send anything to that display: this needs a driver. A test compares 
 
 ## Add a display
 
-Follow [the guide](../docs/ADD_A_DISPLAY.md). `ttpal-cli.exe report --entry VID:PID`
+Follow [the guide](../docs/ADD_A_DISPLAY.md). `omni-lcd-cli.exe report --entry VID:PID`
 writes most of the entry. Then either paste it into the *Request a display* issue, or
 add it to `devices.json` and open a pull request. Do not include serial numbers.
 
@@ -32,7 +32,7 @@ add it to `devices.json` and open a pull request. Do not include serial numbers.
 | `screen` | size in pixels as the display is built, shape and diagonal |
 | `interfaces` | HID interfaces; lengths in bytes as Windows gives them, including the report ID. `role`: `control` or `frames` |
 | `features` | whether the display can change its brightness and report the coolant temperature |
-| `picture` | format it accepts, chroma of JPEG, and the largest picture TTPal sends |
+| `picture` | format it accepts, chroma of JPEG, and the largest picture Omni LCD sends |
 | `measured_fps` | pictures per second the display answered, not values from advertising |
 | `official_software` | program of the manufacturer |
 | `protocol` | file or link that documents the protocol |

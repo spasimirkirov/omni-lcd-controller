@@ -1,4 +1,4 @@
-//! Persistent settings, stored as JSON in `%LOCALAPPDATA%\TTPal`.
+//! Persistent settings, stored as JSON in `%LOCALAPPDATA%\Omni LCD Controller`.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -19,7 +19,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Open the window when TTPal is started by hand.
+    /// Open the window when Omni LCD is started by hand.
     pub open_panel: bool,
     pub auto_reconnect: bool,
     /// Used for displays that have no profile yet.
@@ -171,16 +171,74 @@ pub enum ConfigError {
 }
 
 /// Overrides the data folder, for tests next to an installed copy.
-pub const DATA_DIR_VARIABLE: &str = "TTPAL_DATA_DIR";
+pub const DATA_DIR_VARIABLE: &str = "OMNI_LCD_DATA_DIR";
 
-/// `%LOCALAPPDATA%\TTPal`
+/// `%LOCALAPPDATA%\Omni LCD Controller`
 pub fn data_dir() -> PathBuf {
     if let Some(directory) = std::env::var_os(DATA_DIR_VARIABLE) {
         return directory.into();
     }
-    std::env::var_os("LOCALAPPDATA")
-        .map_or_else(std::env::temp_dir, PathBuf::from)
-        .join("TTPal")
+    let (old, new) = data_dirs();
+    // The old folder is only left when it could not be moved.
+    if old.is_dir() && !new.exists() {
+        old
+    } else {
+        new
+    }
+}
+
+/// The folder used up to 0.1.0-alpha.4, when the program was called TTPal, and the
+/// current one.
+fn data_dirs() -> (PathBuf, PathBuf) {
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    (base.join("TTPal"), base.join("Omni LCD Controller"))
+}
+
+/// Moves the data of TTPal to the current folder. `false` means there was nothing to
+/// do. Must be called before anything uses the folder.
+pub fn adopt_old_data() -> std::io::Result<bool> {
+    if std::env::var_os(DATA_DIR_VARIABLE).is_some() {
+        return Ok(false);
+    }
+    let (old, new) = data_dirs();
+    move_data(&old, &new)
+}
+
+fn move_data(old: &Path, new: &Path) -> std::io::Result<bool> {
+    if new.exists() || !old.is_dir() {
+        return Ok(false);
+    }
+    // The browser of a window that was just closed may hold its files for a moment.
+    let mut attempts = 0;
+    while let Err(e) = fs::rename(old, new) {
+        attempts += 1;
+        if attempts == 50 {
+            return Err(e);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    // The settings contain the full paths of the media files.
+    let path = new.join("config.json");
+    let Ok(bytes) = fs::read(&path) else {
+        return Ok(true);
+    };
+    // An unreadable file is reported when it is loaded.
+    if let Ok(mut config) = serde_json::from_slice::<Value>(&bytes) {
+        let devices = config.get_mut("devices").and_then(Value::as_object_mut);
+        for device in devices.into_iter().flat_map(|d| d.values_mut()) {
+            let Some(media) = device.pointer_mut("/profile/media") else {
+                continue;
+            };
+            let moved = media
+                .as_str()
+                .and_then(|m| Path::new(m).strip_prefix(old).ok());
+            if let Some(moved) = moved.map(|m| new.join(m)) {
+                *media = json!(moved);
+            }
+        }
+        write_atomic(&path, &serde_json::to_vec_pretty(&config)?)?;
+    }
+    Ok(true)
 }
 
 impl Config {
@@ -280,7 +338,7 @@ mod tests {
 
     impl TempDir {
         fn new(name: &str) -> Self {
-            let name = format!("ttpal-config-{}-{name}", std::process::id());
+            let name = format!("omni-lcd-config-{}-{name}", std::process::id());
             let path = std::env::temp_dir().join(name);
             fs::create_dir_all(&path).unwrap();
             Self(path)
@@ -291,6 +349,38 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn data_of_the_old_program_moves() {
+        let dir = TempDir::new("move");
+        let (old, new) = (dir.0.join("TTPal"), dir.0.join("Omni"));
+        assert!(!move_data(&old, &new).unwrap());
+        fs::create_dir_all(old.join("media")).unwrap();
+        fs::write(old.join("media/a.gif"), "gif").unwrap();
+        let mut config = Config::default();
+        let paths = [
+            Some(old.join("media/a.gif")),
+            Some("D:/other.gif".into()),
+            None,
+        ];
+        for (id, media) in ["a", "b", "c"].into_iter().zip(paths) {
+            let device = config.devices.entry(id.into()).or_default();
+            device.profile.media = media;
+        }
+        config.save(&old.join("config.json")).unwrap();
+
+        assert!(move_data(&old, &new).unwrap());
+        assert!(!old.exists() && new.join("media/a.gif").is_file());
+        let (moved, problem) = Config::load(&new.join("config.json"));
+        assert_eq!(problem, None);
+        config.devices.get_mut("a").unwrap().profile.media = Some(new.join("media/a.gif"));
+        assert_eq!(moved, config);
+
+        // Existing data is never replaced.
+        fs::create_dir_all(&old).unwrap();
+        assert!(!move_data(&old, &new).unwrap());
+        assert!(old.exists());
     }
 
     #[test]
@@ -375,7 +465,7 @@ mod tests {
 
     #[test]
     fn settings_that_cannot_be_read_are_kept() {
-        let dir = std::env::temp_dir().join(format!("ttpal-locked-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("omni-lcd-locked-{}", std::process::id()));
         let path = dir.join("config.json");
         // Reading a folder fails like reading a damaged or protected file.
         fs::create_dir_all(&path).unwrap();

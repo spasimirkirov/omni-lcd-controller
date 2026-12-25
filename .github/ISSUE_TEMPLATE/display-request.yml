@@ -25,7 +25,7 @@ body:
     id: report
     attributes:
       label: Data entry
-      description: Output of `ttpal-cli.exe report --entry VID:PID`, completed as far as you can; leave null for unknown values. If the display is not a HID device, paste its lines from the second command in the guide.
+      description: Output of `omni-lcd-cli.exe report --entry VID:PID`, completed as far as you can; leave null for unknown values. If the display is not a HID device, paste its lines from the second command in the guide.
       render: json
     validations:
       required: true

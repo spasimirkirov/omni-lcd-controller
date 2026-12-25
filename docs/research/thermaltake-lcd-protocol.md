@@ -5,18 +5,18 @@ Last updated: 2026-12-25. Nothing here is official.
 Confidence labels:
 
 - **Verified**: read from the connected hardware through Windows APIs.
-- **Hardware-tested**: observed while TTPal was driving the LCD.
+- **Hardware-tested**: observed while Omni LCD was driving the LCD.
 - **Third-party**: stated by another project; the number of sources is given.
 - **Hypothesis** / **Unknown**.
 
 > Hardware tests ran on one 233C (firmware reply `42`) and one 233D (firmware
 > reply `46`). The owner watched both LCDs at the same time (2026-12-25):
 > colours look right, and the round LCD showed the picture upside down in this
-> installation. TTPal corrects that with an orientation setting per display.
+> installation. Omni LCD corrects that with an orientation setting per display.
 
 ## Sources
 
-| Project | Device | License | Use in TTPal |
+| Project | Device | License | Use in Omni LCD |
 | --- | --- | --- | --- |
 | [klatooine/th-linux-lcd](https://github.com/klatooine/th-linux-lcd) ([article](https://www.devsstuff.com/posts/th-linux-lcd)) | 233C, Linux/libusb | MIT | Protocol documentation |
 | [maihacke/tt-display](https://github.com/maihacke/tt-display) | 233C, Windows/HID | MIT | Protocol documentation |
@@ -29,9 +29,9 @@ Confidence labels:
 
 License note: the 233D driver in `thermaltake-lcd-linux` says that it was ported
 from a GPL-3.0 project (JohnathanKong/Tower-500-LCD-Controller), so its MIT
-label may not hold for that file. TTPal treats it as GPL.
+label may not hold for that file. Omni LCD treats it as GPL.
 
-TTPal's implementation was written from the protocol facts below. No source
+Omni LCD's implementation was written from the protocol facts below. No source
 code was copied from any of these projects.
 
 ## USB and HID layout
@@ -49,7 +49,7 @@ code was copied from any of these projects.
 
 Lengths are Windows values and include the leading report ID byte, which is 0
 because the reports are unnumbered. MI_00 is the control interface and MI_01 the
-frame interface (third-party, all sources). TTPal selects them by output report
+frame interface (third-party, all sources). Omni LCD selects them by output report
 length, not by interface number.
 
 ### Linux and Windows differences
@@ -73,13 +73,13 @@ Offsets exclude the report ID.
 
 - There is no separate commit command. Third-party (4).
 - **Conflict:** tt-display uses a 16-bit little-endian number. th-linux-lcd
-  uses 8 bits and wraps the index at 21. TTPal uses 16 bits and limits a frame
+  uses 8 bits and wraps the index at 21. Omni LCD uses 16 bits and limits a frame
   to 255 packets (260,100 bytes). Frames above 21 packets will show whether the
   wrapping matters.
 - The device answers a frame with `08 81 ...`. Hardware-tested: every frame got
   exactly such a reply on both LCDs.
 - Hardware-tested: 233C delays the reply so that frames cannot be sent faster
-  than about one per 30 ms. TTPal uses the reply for pacing.
+  than about one per 30 ms. Omni LCD uses the reply for pacing.
 - Not reading the replies locks up the device. Third-party (1).
 - The panel returns to its own screen after a few seconds without a frame.
   Third-party (1), 233D.
@@ -95,7 +95,7 @@ Offsets exclude the report ID.
 
 Layout: `CMD 01 00 80 ARG 00...`
 
-| Command | Meaning | Confidence | In TTPal |
+| Command | Meaning | Confidence | In Omni LCD |
 | --- | --- | --- | --- |
 | `85` | Serial query, ASCII from byte 4 | Hardware-tested | yes |
 | `87` | Firmware query, one byte at offset 4 | Hardware-tested reply, meaning third-party | yes |
@@ -117,7 +117,7 @@ forbidden opcodes out.
   the pump and fans are controlled by the motherboard.
 - With TT RGB PLUS closed, the coolant reading stayed at 30.24-30.34 °C during
   the light-load LCD tests. Behaviour under sustained CPU load is not tested.
-- TT RGB PLUS writes to the same interfaces. `ttpal-cli` refuses to send
+- TT RGB PLUS writes to the same interfaces. `omni-lcd-cli` refuses to send
   anything while it is running.
 
 ## Open questions

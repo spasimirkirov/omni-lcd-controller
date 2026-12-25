@@ -1,10 +1,11 @@
-<p align="center"><img src="web/icon.svg" width="88" alt="TTPal icon"></p>
-<h1 align="center">TTPal</h1>
+<p align="center"><img src="web/icon.svg" width="88" alt="Omni LCD Controller icon"></p>
+<h1 align="center">Omni LCD Controller</h1>
 <p align="center"><b>Your hardware. Your pixels.</b><br>
-A lightweight, open-source controller for Thermaltake LCD screens on Windows.</p>
+A lightweight, open-source controller for the small LCD screens of PC coolers and cases,
+on Windows. Currently for two Thermaltake displays.</p>
 
 > [!NOTE]
-> TTPal is an early version. It has been tested on one computer with the two
+> Omni LCD Controller, or Omni LCD for short, is an early version. It has been tested on one computer with the two
 > displays listed below.
 
 ## The problem
@@ -13,17 +14,17 @@ Thermaltake coolers and cases come with small LCD screens, but the only official
 way to use them is TT RGB PLUS. On the test computer it took **578 MB of memory
 and about 18% of a processor core** just to play two animations.
 
-TTPal talks to the screens directly over USB and does the same job with a small
+Omni LCD talks to the screens directly over USB and does the same job with a small
 fraction of that:
 
-| Two displays, animations with sensor values | TTPal | TT RGB PLUS |
+| Two displays, animations with sensor values | Omni LCD | TT RGB PLUS |
 | --- | --- | --- |
 | Memory | 60 MB | 578 MB |
 | Processor, one core | 11% | about 18% |
 
 The two programs played different animations, so treat this as an indication.
-The TTPal window needs a few hundred MB
-more, but only while it is open. Without sensor values TTPal needs less: see
+The Omni LCD window needs a few hundred MB
+more, but only while it is open. Without sensor values Omni LCD needs less: see
 [the measurements](docs/benchmarks/initial-hardware-results.md).
 
 ## Features
@@ -38,13 +39,13 @@ more, but only while it is open. Without sensor values TTPal needs less: see
   text size, numbers, bars or dials, and a transparent or acrylic background. Everything is fitted for you, also on the
   round display.
 - **Changes show on the display at once**, and *Undo* takes them back.
-- **Upside down or sideways displays**: tell TTPal how each one is mounted.
+- **Upside down or sideways displays**: tell Omni LCD how each one is mounted.
 - **Live pictures from other programs**, for example a Three.js scene on the CPU
   cooler, through a [local API](docs/API.md). Off until you turn it on.
 - **Stays out of the way**: an icon next to the clock, optional start with Windows,
   automatic reconnection.
 
-TTPal has its own window and sends nothing to the internet. It opens no network
+Omni LCD has its own window and sends nothing to the internet. It opens no network
 port unless you turn on the local API, which only this computer can reach.
 
 ## Supported displays
@@ -56,26 +57,30 @@ port unless you turn on the local API, which only this computer can reach.
 
 Very detailed pictures are slower on the round display. Other Thermaltake
 displays are not supported yet, and neither are those of other manufacturers. See
-[how to get your display supported](docs/ADD_A_DISPLAY.md) and the
+*Add a display* in the program,
+[how to get your display supported](docs/ADD_A_DISPLAY.md), and the
 [list of known displays](devices/README.md) with their technical data.
 
 ## Install
 
-1. Download `ttpal-...-setup.exe` from the **Releases** page and start it. It can
-   also set TTPal to start with Windows. If TTPal is running, the installer asks
+1. Download `omni-lcd-...-setup.exe` from the **Releases** page and start it. It can
+   also set Omni LCD to start with Windows. If Omni LCD is running, the installer asks
    before it closes it.
 2. Close TT RGB PLUS. Both programs cannot control the same displays at once.
-3. Start TTPal. Close the window whenever you like; the displays keep running.
+3. Start Omni LCD. Close the window whenever you like; the displays keep running.
 4. Choose a display, then an arrangement of sensors and a picture. Changes show at
    once and are saved by themselves.
 
-No driver and no administrator rights are needed. To use TTPal without installing
-it, unpack the ZIP file anywhere and start `ttpal.exe`. The program is not signed, so Windows may show a warning at the first start. Compare the
+If you used TTPal, the earlier name of this program, the installer removes it. Your
+settings and media are kept.
+
+No driver and no administrator rights are needed. To use Omni LCD without installing
+it, unpack the ZIP file anywhere and start `omni-lcd.exe`. The program is not signed, so Windows may show a warning at the first start. Compare the
 SHA-256 checksum on the release page if you want to be sure about the file.
 
-Settings and media are stored in `%LOCALAPPDATA%\TTPal`. Remove TTPal in the Windows
+Settings and media are stored in `%LOCALAPPDATA%\Omni LCD Controller`. Remove Omni LCD in the Windows
 settings under *Installed apps*; it asks whether to delete that folder too. For the
-ZIP version, turn off *Launch with Windows*, exit TTPal from its tray icon, and
+ZIP version, turn off *Launch with Windows*, exit Omni LCD from its tray icon, and
 delete the program and the folder.
 
 ## Technology
@@ -96,7 +101,7 @@ of the Visual Studio Build Tools.
 
 ```
 cargo build --release
-target\release\ttpal.exe
+target\release\omni-lcd.exe
 ```
 
 Before a change is committed, these should pass:
@@ -107,7 +112,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test
 ```
 
-`ttpal-cli.exe` is a command-line tool for tests and measurements; start it with
+`omni-lcd-cli.exe` is a command-line tool for tests and measurements; start it with
 `--help`.
 
 ### Release a new version
@@ -127,11 +132,11 @@ same files on your computer; it needs Git Bash, Python and
 
 ## Limitations
 
-- CPU temperature needs a kernel driver on Windows, which TTPal does not install. It
+- CPU temperature needs a kernel driver on Windows, which Omni LCD does not install. It
   is available while AIDA64 runs with *Preferences, Hardware Monitoring, External
   Applications, Enable shared memory* turned on.
 - Graphics card readings need an NVIDIA card; only the first one is read.
-- TTPal does not control pumps, fans or RGB lighting.
+- Omni LCD does not control pumps, fans or RGB lighting.
 - Long or very detailed animations that do not fit in the cache use more processor
   time. The limit is in the settings.
 
@@ -139,7 +144,7 @@ same files on your computer; it needs Git Bash, Python and
 
 | Problem | Solution |
 | --- | --- |
-| "In use by TT RGB PLUS" | Exit TT RGB PLUS from its tray icon. TTPal connects by itself. |
+| "In use by TT RGB PLUS" | Exit TT RGB PLUS from its tray icon. Omni LCD connects by itself. |
 | The window does not open | Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2). Windows 11 already contains it. |
 | The picture is upside down | Change *How the display is mounted* on the display's page. |
 | Display not found | *Diagnostics*, then *Search for displays*. |
@@ -154,7 +159,7 @@ protocol is described in [the research notes](docs/research/thermaltake-lcd-prot
 
 ## Support
 
-TTPal is completely free and open source. If it saved you from frustrating
+Omni LCD is completely free and open source. If it saved you from frustrating
 manufacturer software, consider [buying me a coffee](https://ko-fi.com/skirov).
 Your support helps keep development going.
 
@@ -162,6 +167,6 @@ Your support helps keep development going.
 
 [MIT](LICENSE). See also the [third-party notices](THIRD_PARTY_NOTICES.md).
 
-TTPal is an independent, unofficial open-source project. It is not affiliated
+Omni LCD is an independent, unofficial open-source project. It is not affiliated
 with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product
 names belong to their respective owners.

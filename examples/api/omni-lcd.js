@@ -1,6 +1,6 @@
-// A small client for the TTPal API. Works in browsers and in Node.js 22 or newer.
+// A small client for the Omni LCD API. Works in browsers and in Node.js 22 or newer.
 
-export class TTPal {
+export class OmniLcd {
   constructor(token, address = "http://127.0.0.1:47632") {
     this.token = token;
     this.base = `${address}/api/v1`;
@@ -8,11 +8,11 @@ export class TTPal {
 
   async request(method, path, { body, lease } = {}) {
     const headers = { authorization: `Bearer ${this.token}` };
-    if (lease) headers["x-ttpal-lease"] = lease;
+    if (lease) headers["x-omni-lcd-lease"] = lease;
     const response = await fetch(this.base + path, { method, headers, body });
     const text = await response.text();
     const data = text ? JSON.parse(text) : null;
-    if (!response.ok) throw new Error(data?.message ?? `TTPal answered ${response.status}`);
+    if (!response.ok) throw new Error(data?.message ?? `Omni LCD answered ${response.status}`);
     return data;
   }
 
@@ -44,7 +44,7 @@ export class TTPal {
         if (message.type === "ready") resolve(message);
         else reject(new Error(message.message));
       };
-      socket.onclose = socket.onerror = () => reject(new Error("TTPal closed the connection."));
+      socket.onclose = socket.onerror = () => reject(new Error("Omni LCD closed the connection."));
     });
     return new Stream(this, id, lease, socket, ready);
   }
@@ -67,14 +67,14 @@ const WORKER = `
 class Stream {
   onend = () => {};
 
-  constructor(ttpal, id, lease, socket, { width, height }) {
-    Object.assign(this, { ttpal, id, lease, socket, width, height, live: true });
+  constructor(lcd, id, lease, socket, { width, height }) {
+    Object.assign(this, { lcd, id, lease, socket, width, height, live: true });
     let reason = "the connection was closed";
     socket.onerror = null;
     socket.onmessage = ({ data }) => {
       const message = JSON.parse(data);
       if (message.type === "ended") reason = message.message;
-      else console.warn("TTPal:", message.message);
+      else console.warn("Omni LCD:", message.message);
     };
     socket.onclose = () => {
       this.live = false;
@@ -120,7 +120,7 @@ class Stream {
 
   async stop() {
     this.live = false;
-    await this.ttpal.release(this.id, this.lease).catch(() => {});
+    await this.lcd.release(this.id, this.lease).catch(() => {});
     this.socket.close();
   }
 }

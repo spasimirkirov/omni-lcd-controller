@@ -1,6 +1,6 @@
 # Get your display supported
 
-TTPal is not universal. Every display has its own USB protocol, and TTPal only
+Omni LCD is not universal. Every display has its own USB protocol, and Omni LCD only
 talks to models whose protocol is known: today 264A:233C and 264A:233D. This page
 explains how to help add yours. You do not need to be a programmer for steps 1 to 3.
 
@@ -12,13 +12,22 @@ explains how to help add yours. You do not need to be a programmer for steps 1 t
 There is no promise that a display can be added. If its protocol cannot be learned
 safely, it stays unsupported.
 
+## The easy way
+
+Open Omni LCD and choose **Add a display** in the menu. Pick your device, fill in what
+you know, and press **Open the request on GitHub**. Your browser opens the form with
+your answers; check it and send it. You need a free GitHub account. The program itself
+sends nothing.
+
+If your display is not in that list, or you prefer the command line, continue here.
+
 ## 1. Find your display
 
-Install or unpack TTPal, and connect the display. Open **PowerShell** in the folder
-of the program (after installation `%LOCALAPPDATA%\Programs\TTPal`) and run:
+Install or unpack Omni LCD, and connect the display. Open **PowerShell** in the folder
+of the program (after installation `%LOCALAPPDATA%\Programs\Omni LCD Controller`) and run:
 
 ```powershell
-.\ttpal-cli.exe report
+.\omni-lcd-cli.exe report
 ```
 
 It lists devices that use a protocol of their own, for example:
@@ -39,7 +48,7 @@ tells whether it is supported.
 Then create a data entry for it, with its ID from the list:
 
 ```powershell
-.\ttpal-cli.exe report --entry 264A:233C
+.\omni-lcd-cli.exe report --entry 264A:233C
 ```
 
 The USB data is filled in. Complete what you know: name, brand, category, screen size
@@ -57,7 +66,7 @@ Get-PnpDevice -PresentOnly | Where-Object InstanceId -like 'USB\VID_*' | Select-
 ```
 
 A display that is connected with HDMI or DisplayPort is a normal monitor and does not
-need TTPal.
+need Omni LCD.
 
 ## 3. Send a request
 
@@ -124,6 +133,6 @@ afterwards.
 - A display is a type that implements `DisplayDriver` in `src/devices/mod.rs`. The
   driver for the current displays is in `src/devices/thermaltake`. Search for new
   devices is in `src/devices/discovery.rs` and only covers Thermaltake at the moment.
-- Do not copy code from GPL projects; TTPal uses the MIT license. Facts about a
+- Do not copy code from GPL projects; Omni LCD uses the MIT license. Facts about a
   protocol can be used; name the source.
-- `ttpal-cli` has `test-pattern` and `benchmark` for checking a new driver.
+- `omni-lcd-cli` has `test-pattern` and `benchmark` for checking a new driver.

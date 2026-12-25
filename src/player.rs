@@ -120,7 +120,7 @@ impl Player {
                 if catch_unwind(AssertUnwindSafe(work)).is_err() {
                     *lock(&crashed) = Status {
                         device_error: Some(
-                            "TTPal had an internal error. Restart it to continue.".into(),
+                            "Omni LCD had an internal error. Restart it to continue.".into(),
                         ),
                         ..Status::default()
                     };

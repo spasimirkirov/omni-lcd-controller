@@ -19,17 +19,17 @@ use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
+use omni_lcd::config::App;
+use omni_lcd::controller::{Controller, DeviceView};
+use omni_lcd::devices::{DisplayShape, EncodedFrame};
+use omni_lcd::leases::Lease;
+use omni_lcd::media::{self, RenderOptions};
+use omni_lcd::player::{Guest, Media};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::sync::{Semaphore, oneshot};
 use tokio::time::{interval, timeout};
-use ttpal::config::App;
-use ttpal::controller::{Controller, DeviceView};
-use ttpal::devices::{DisplayShape, EncodedFrame};
-use ttpal::leases::Lease;
-use ttpal::media::{self, RenderOptions};
-use ttpal::player::{Guest, Media};
 
 use super::panel::check_media;
 
@@ -43,7 +43,7 @@ const REQUEST_TIME: Duration = Duration::from_secs(30);
 /// Requests per second for one program, and how many may come at once.
 const RATE: f64 = 20.0;
 const BURST: f64 = 40.0;
-const LEASE_HEADER: &str = "x-ttpal-lease";
+const LEASE_HEADER: &str = "x-omni-lcd-lease";
 
 pub fn hash(token: &str) -> String {
     hex(&Sha256::digest(token.as_bytes()))
@@ -313,7 +313,7 @@ async fn guard(State(shared): State<Arc<Shared>>, request: Request, next: Next) 
         set(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, DELETE");
         set(
             header::ACCESS_CONTROL_ALLOW_HEADERS,
-            "authorization, content-type, x-ttpal-lease",
+            "authorization, content-type, x-omni-lcd-lease",
         );
         headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
     }
@@ -511,8 +511,8 @@ async fn show_media(
         path: Some(path),
         render: RenderOptions {
             orientation: device.config.orientation,
-            transform: ttpal::media::transform::Transform {
-                scaling: ttpal::media::transform::Scaling::Fill,
+            transform: omni_lcd::media::transform::Transform {
+                scaling: omni_lcd::media::transform::Scaling::Fill,
                 ..Default::default()
             },
             ..Default::default()
@@ -583,7 +583,9 @@ async fn session(
     let bad = |m: String| Failure::new(StatusCode::BAD_REQUEST, "bad_request", m);
     let hello: Hello = serde_json::from_str(&first).map_err(|e| bad(e.to_string()))?;
     if hello.api != VERSION {
-        return Err(bad(format!("This TTPal supports version {VERSION} only.")));
+        return Err(bad(format!(
+            "This Omni LCD supports version {VERSION} only."
+        )));
     }
     let app = shared.login(&hello.token, origin)?;
     let device = shared.device(&app, id)?;

@@ -1,22 +1,22 @@
 [package]
-name = "ttpal"
-version = "0.1.0-alpha.4"
+name = "omni-lcd"
+version = "0.1.0-alpha.5"
 edition = "2024"
 license = "MIT"
-description = "A lightweight, open-source LCD controller for Thermaltake devices"
+description = "A lightweight, open-source controller for the small LCD screens of PC coolers and cases"
 publish = false
-default-run = "ttpal"
+default-run = "omni-lcd"
 
 [lib]
-name = "ttpal"
+name = "omni_lcd"
 
 [[bin]]
-name = "ttpal"
+name = "omni-lcd"
 path = "src/main.rs"
 
 [[bin]]
-name = "ttpal-cli"
-path = "src/bin/ttpal-cli.rs"
+name = "omni-lcd-cli"
+path = "src/bin/omni-lcd-cli.rs"
 
 [dependencies]
 ab_glyph = "0.2.33"

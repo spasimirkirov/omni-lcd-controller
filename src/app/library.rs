@@ -136,7 +136,8 @@ mod tests {
 
     #[test]
     fn uploads_never_replace_files() {
-        let directory = std::env::temp_dir().join(format!("ttpal-library-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("omni-lcd-library-{}", std::process::id()));
         let library = Library::new(directory.clone()).unwrap();
         let add = |bytes: &[u8]| {
             let upload = library.temporary();

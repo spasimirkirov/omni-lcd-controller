@@ -1087,11 +1087,11 @@ mod tests {
     }
 
     /// Writes all arrangements to a folder, to look at them:
-    /// `TTPAL_SAMPLES=folder cargo test samples -- --ignored`
+    /// `OMNI_LCD_SAMPLES=folder cargo test samples -- --ignored`
     #[test]
     #[ignore = "writes pictures"]
     fn samples() {
-        let folder = std::path::PathBuf::from(std::env::var_os("TTPAL_SAMPLES").unwrap());
+        let folder = std::path::PathBuf::from(std::env::var_os("OMNI_LCD_SAMPLES").unwrap());
         for (width, height, shape) in DISPLAYS {
             for style in [Style::Number, Style::Bar, Style::Ring] {
                 let mut sheet =

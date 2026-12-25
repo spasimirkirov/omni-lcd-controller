@@ -2292,6 +2292,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "omni-lcd"
+version = "0.1.0-alpha.5"
+dependencies = [
+ "ab_glyph",
+ "anyhow",
+ "axum",
+ "clap",
+ "ctrlc",
+ "getrandom 0.4.4",
+ "gif",
+ "hidapi",
+ "image",
+ "jpeg-encoder",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tauri",
+ "tauri-build",
+ "thiserror 2.0.24",
+ "tokio",
+ "windows-registry",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3660,32 +3686,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "ttpal"
-version = "0.1.0-alpha.4"
-dependencies = [
- "ab_glyph",
- "anyhow",
- "axum",
- "clap",
- "ctrlc",
- "getrandom 0.4.4",
- "gif",
- "hidapi",
- "image",
- "jpeg-encoder",
- "log",
- "serde",
- "serde_json",
- "sha2",
- "tauri",
- "tauri-build",
- "thiserror 2.0.24",
- "tokio",
- "windows-registry",
- "windows-sys 0.101.0",
-]
 
 [[package]]
 name = "tungstenite"

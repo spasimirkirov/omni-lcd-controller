@@ -1,4 +1,4 @@
-// The page in the TTPal window. No frameworks and no external resources.
+// The page in the Omni LCD window. No frameworks and no external resources.
 
 const { invoke } = window.__TAURI__.core;
 
@@ -35,6 +35,7 @@ const ICONS = {
   external_display: "M3 7h18v10H3zM8 20h8",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   diagnostics: "M3 12h4l3-7 4 14 3-7h4",
+  request: "M12 5v14M5 12h14",
   about: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01",
 };
 const KINDS = [["cpu_cooler", "CPU Cooler"], ["external_display", "External Display"]];
@@ -185,7 +186,7 @@ let bannerKey = "";
 function banners() {
   const list = [];
   if (state?.vendor_running) {
-    list.push(["warn", "TT RGB PLUS is running and controls the same displays. Close it to continue; TTPal connects by itself."]);
+    list.push(["warn", "TT RGB PLUS is running and controls the same displays. Close it to continue; Omni LCD connects by itself."]);
   }
   if (state?.notice) list.push(["", state.notice, () => send("dismiss_notice")]);
   for (const error of errors) {
@@ -392,7 +393,7 @@ function devicePage(id) {
   const source = h("p", { class: "hint" });
   syncs.push(() => {
     source.textContent = state.cpu_temperature ? "CPU temperature comes from AIDA64."
-      : "Windows gives the CPU temperature to kernel drivers only, and TTPal does not install one. If you have AIDA64, keep it running and turn on File, Preferences, Hardware Monitoring, External Applications, Enable shared memory. TTPal then shows it by itself.";
+      : "Windows gives the CPU temperature to kernel drivers only, and Omni LCD does not install one. If you have AIDA64, keep it running and turn on File, Preferences, Hardware Monitoring, External Applications, Enable shared memory. Omni LCD then shows it by itself.";
   });
   const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0" },
     h("span", {}, "Look"), h("div", {}, segments([["number", "Number"], ["bar", "Number and bar"], ["ring", "Dial"]], (p) => p.overlay.style, (p, _, v) => { p.overlay.style = v; })),
@@ -450,7 +451,7 @@ function devicePage(id) {
         if (!state.media.some((m) => m.name === p.media)) p.media = device().config.profile.media;
       });
     } catch {
-      showError("This is not a TTPal profile.");
+      showError("This is not an Omni LCD profile.");
     }
     importer.value = "";
   } });
@@ -494,7 +495,7 @@ function devicePage(id) {
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => picker.click() }, "Add files…"), picker,
         h("span", { class: "grow" }),
         h("button", { onclick: () => importer.click() }, "Import profile…"), importer,
-        h("button", { onclick: () => save("ttpal-profile.json", JSON.stringify(config().profile, null, 2)) }, "Export")),
+        h("button", { onclick: () => save("omni-lcd-profile.json", JSON.stringify(config().profile, null, 2)) }, "Export")),
       library, h("p", { class: "hint" }, "PNG, JPEG, BMP, GIF or WebP. You can also drop files on this page."))],
     ["layout", "Crop and position", h("div", {},
       segments(scalings, scalingName, (p, _, v) => { p.transform.scaling = v === "manual" ? { manual: manual(p) } : v; }), zoom,
@@ -720,8 +721,97 @@ function dashboardPage() {
 
 function emptyPage() {
   return h("div", { class: "card" }, h("h3", {}, "No supported display found"),
-    h("p", { class: "muted" }, "TTPal supports the Thermaltake displays with the USB IDs 264A:233C and 264A:233D."),
-    h("button", { onclick: () => send("rescan") }, "Search again"));
+    h("p", { class: "muted" }, "Omni LCD supports the Thermaltake displays with the USB IDs 264A:233C and 264A:233D."),
+    h("div", { class: "row" }, h("button", { onclick: () => send("rescan") }, "Search again"),
+      h("button", { onclick: () => open("request") }, "My display is missing")));
+}
+
+/** Without unknown values, so that the report stays short. */
+const known = (value) => {
+  if (Array.isArray(value)) return value.map(known);
+  if (value === null || typeof value !== "object") return value;
+  const entries = Object.entries(value).map(([k, v]) => [k, known(v)]).filter(([, v]) => v !== null && v !== "" && !(typeof v === "object" && !Object.keys(v).length));
+  return Object.fromEntries(entries);
+};
+
+/** Collects the data of a display without support. Only the user can send them. */
+function requestPage() {
+  const text = (label, placeholder = "") => h("input", { type: "text", maxLength: 120, placeholder, "aria-label": label, oninput: show });
+  const number = (label) => h("input", { type: "number", min: 1, max: 9999, "aria-label": label, oninput: show });
+  const select = (label, options) => h("select", { "aria-label": label, onchange: show }, options.map(([value, name]) => h("option", { value }, name)));
+  const name = text("Product and model", "Name on the box or the shop page");
+  const brand = text("Brand");
+  const category = select("Where it sits", []);
+  const [width, height] = [number("Width"), number("Height")];
+  const shape = select("Shape", [["", "I do not know"], ["circle", "Round"], ["rectangle", "Rectangular"]]);
+  const program = text("Official program", "Name and version");
+  const testing = h("input", { type: "checkbox" });
+  const list = h("div", {}, h("p", { class: "muted" }, "Looking for devices…"));
+  const preview = h("pre", {});
+  const result = h("p", { class: "hint", role: "status" });
+  let device = null;
+
+  const report = () => known({ ...device, id: `${brand.value.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "brand"}-${device.usb.product_id.toLowerCase()}`,
+    name: name.value.trim(), brand: brand.value.trim(), category: category.value,
+    screen: { width: Number(width.value) || null, height: Number(height.value) || null, shape: shape.value }, official_software: program.value.trim() });
+  function show() {
+    const ready = device && name.value.trim();
+    preview.textContent = device ? JSON.stringify(report(), null, 2) : "Choose the device first.";
+    openForm.disabled = !ready;
+    copy.disabled = !device;
+  }
+  const openForm = h("button", { class: "primary", onclick: async () => {
+    const size = width.value && height.value ? `${width.value}x${height.value}` : "";
+    const form = shape.value && shape.selectedOptions[0].textContent.toLowerCase();
+    const data = JSON.stringify(report());
+    try {
+      const complete = await invoke("request_display", { answers: {
+        product: name.value.trim(), usb: `${device.usb.vendor_id}:${device.usb.product_id}`, report: data,
+        screen: [size, form].filter(Boolean).join(", "), program: program.value.trim(), testing: testing.checked } });
+      if (!complete) await navigator.clipboard.writeText(data);
+      result.textContent = complete ? "The form is open in your browser. Check it and send it there."
+        : "The form is open in your browser. The data were too long for it and are copied: paste them into “Data entry”.";
+    } catch (e) {
+      showError(String(e));
+    }
+  } }, "Open the request on GitHub");
+  const copy = h("button", { onclick: async () => {
+    await navigator.clipboard.writeText(preview.textContent);
+    result.textContent = "Copied.";
+  } }, "Copy the data");
+
+  const search = async () => {
+    try {
+      const { devices, categories } = await invoke("unlisted");
+      if (!category.options.length) category.append(...categories.map(([value, title]) => h("option", { value, selected: value === "other" }, title)));
+      device = null;
+      list.replaceChildren(...devices.map((d) => h("label", { class: "check" },
+        h("input", { type: "radio", name: "candidate", onchange: () => { device = d; show(); } }),
+        h("span", {}, d.name || "Device without a name", h("span", { class: "muted" }, ` ${d.usb.vendor_id}:${d.usb.product_id}${d.usb.manufacturer ? `, ${d.usb.manufacturer}` : ""}`)))));
+      if (!devices.length) list.append(h("p", { class: "muted" }, "No device was found that could be a display."));
+      show();
+    } catch (e) {
+      list.replaceChildren(h("p", { class: "problem" }, String(e)));
+    }
+  };
+  show();
+  search();
+  const row = (label, ...fields) => [h("span", {}, label), h("div", { class: "row" }, fields)];
+  return h("div", { style: "max-width:760px" }, h("h1", {}, "Add a display"),
+    h("p", { class: "muted" }, "Every display speaks its own language, so a new one has to be added by hand. Describe yours here. Nothing is sent to the display."),
+    h("div", { class: "card" }, h("h2", {}, "1. Which one is your display?"), list,
+      h("div", { class: "row", style: "margin-top:12px" }, h("button", { onclick: search }, "Search again"),
+        h("button", { onclick: () => send("open_link", { link: "guide" }) }, "It is not in the list")),
+      h("p", { class: "hint" }, "The list also contains keyboards, headsets and lights. Not sure? With the computer off, disconnect the display's USB cable and see which entry is gone.")),
+    h("div", { class: "card" }, h("h2", {}, "2. What do you know about it?"),
+      h("div", { class: "grid", style: "grid-template-columns:190px 1fr" },
+        row("Product and model", name), row("Brand", brand), row("Where it sits", category),
+        row("Resolution", width, h("span", { class: "muted" }, "×"), height), row("Shape", shape), row("Official program", program)),
+      h("label", { class: "check" }, testing, "I can test new versions on my display"),
+      h("p", { class: "hint" }, "Leave a field empty if you are not sure.")),
+    h("div", { class: "card" }, h("h2", {}, "3. Check and send"), preview,
+      h("div", { class: "row", style: "margin-top:12px" }, openForm, copy), result,
+      h("p", { class: "hint" }, "Nothing leaves this computer until you send the form in your browser. You need a free GitHub account, and requests can be read by others.")));
 }
 
 function settingsPage() {
@@ -746,7 +836,7 @@ function settingsPage() {
   return h("div", { style: "max-width:640px" }, h("h1", { style: "margin-bottom:16px" }, "Settings"),
     h("div", { class: "card" }, h("h2", {}, "Start"),
       check("Launch with Windows (stays next to the clock)", () => state.autostart, (v) => send("autostart", { enabled: v })),
-      check("Open this window when TTPal is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v))),
+      check("Open this window when Omni LCD is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v))),
     h("div", { class: "card" }, h("h2", {}, "Displays"),
       check("Reconnect displays automatically", () => state.settings.auto_reconnect, (v) => change("auto_reconnect", v)),
       h("div", { class: "grid", style: "grid-template-columns:220px 1fr" },
@@ -820,25 +910,25 @@ function diagnosticsPage() {
   return h("div", {}, h("h1", {}, "Diagnostics"), usage,
     h("div", { class: "row" }, h("button", { onclick: load }, "Refresh"),
       h("button", { onclick: () => send("rescan") }, "Search for displays"),
-      h("button", { onclick: () => save("ttpal-diagnostics.txt", text.textContent) }, "Save report")),
+      h("button", { onclick: () => save("omni-lcd-diagnostics.txt", text.textContent) }, "Save report")),
     h("p", { class: "hint" }, "The report stays on this computer. It contains no media names or serial numbers."), text);
 }
 
 function aboutPage() {
-  return h("div", { style: "max-width:640px" }, h("h1", {}, "TTPal"),
+  return h("div", { style: "max-width:640px" }, h("h1", {}, "Omni LCD Controller"),
     h("p", { class: "muted" }, `Version ${state.version}`),
-    h("p", {}, "A lightweight, open-source LCD controller for Thermaltake devices."),
+    h("p", {}, "A lightweight, open-source controller for the small LCD screens of PC coolers and cases."),
     h("div", { class: "card" }, h("h2", {}, "Support"),
-      h("p", {}, "TTPal is completely free and open source. If it saved you from frustrating manufacturer software, consider buying me a coffee."),
+      h("p", {}, "Omni LCD is completely free and open source. If it saved you from frustrating manufacturer software, consider buying me a coffee."),
       h("div", { class: "row" },
         h("button", { class: "primary", title: "https://ko-fi.com/skirov", onclick: () => send("open_link", { link: "donate" }) }, "Buy me a coffee"),
-        h("button", { title: "https://github.com/spasimirkirov/ttpal", onclick: () => send("open_link", { link: "source" }) }, "Source code"))),
+        h("button", { title: "https://github.com/spasimirkirov/omni-lcd-controller", onclick: () => send("open_link", { link: "source" }) }, "Source code"))),
     h("div", { class: "card" }, h("h2", {}, "License"), "MIT License. See LICENSE and THIRD_PARTY_NOTICES.md for details."),
     h("div", { class: "card" }, h("h2", {}, "Disclaimer"),
-      "TTPal is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product names belong to their respective owners."));
+      "Omni LCD Controller is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product names belong to their respective owners."));
 }
 
-const PAGES = { dashboard: dashboardPage, settings: settingsPage, diagnostics: diagnosticsPage, about: aboutPage };
+const PAGES = { dashboard: dashboardPage, request: requestPage, settings: settingsPage, diagnostics: diagnosticsPage, about: aboutPage };
 window.openPage = open; // called by the tray menu
 addEventListener("contextmenu", (e) => { if (!e.target.closest("input, pre")) e.preventDefault(); });
 repeat(load, 500);

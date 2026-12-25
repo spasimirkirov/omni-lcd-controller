@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Displays known to TTPal",
+  "title": "Displays known to Omni LCD",
   "description": "null means unknown. Never guess a value.",
   "type": "object",
   "additionalProperties": false,
@@ -94,7 +94,7 @@
             "known",
             "requested"
           ],
-          "description": "supported: works in TTPal. known: the protocol is understood, but there is no driver. requested: only the facts below are known."
+          "description": "supported: works in Omni LCD. known: the protocol is understood, but there is no driver. requested: only the facts below are known."
         },
         "usb": {
           "type": "object",
@@ -274,7 +274,7 @@
                 "integer",
                 "null"
               ],
-              "description": "The largest picture TTPal sends"
+              "description": "The largest picture Omni LCD sends"
             }
           }
         },

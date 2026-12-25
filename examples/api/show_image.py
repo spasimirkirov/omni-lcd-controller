@@ -1,6 +1,6 @@
-"""Shows a picture on a TTPal display for some seconds. Needs only Python 3.
+"""Shows a picture on an Omni LCD display for some seconds. Needs only Python 3.
 
-    set TTPAL_TOKEN=...            (from Settings, Other programs)
+    set OMNI_LCD_TOKEN=...            (from Settings, Other programs)
     python show_image.py picture.png [seconds]
 
 The profile of the user returns by itself afterwards.
@@ -13,14 +13,14 @@ import time
 import urllib.error
 import urllib.request
 
-BASE = os.environ.get("TTPAL_ADDRESS", "http://127.0.0.1:47632") + "/api/v1"
-TOKEN = os.environ.get("TTPAL_TOKEN", "")
+BASE = os.environ.get("OMNI_LCD_ADDRESS", "http://127.0.0.1:47632") + "/api/v1"
+TOKEN = os.environ.get("OMNI_LCD_TOKEN", "")
 
 
 def request(method, path, body=None, lease=None):
     headers = {"Authorization": f"Bearer {TOKEN}"}
     if lease:
-        headers["X-TTPal-Lease"] = lease
+        headers["X-Omni-LCD-Lease"] = lease
     if isinstance(body, dict):
         body = json.dumps(body).encode()
     call = urllib.request.Request(BASE + path, data=body, headers=headers, method=method)
@@ -31,9 +31,9 @@ def request(method, path, body=None, lease=None):
     except urllib.error.HTTPError as error:
         text = error.read()
         message = json.loads(text)["message"] if text else error.reason
-        sys.exit(f"TTPal: {message}")
+        sys.exit(f"Omni LCD: {message}")
     except urllib.error.URLError as error:
-        sys.exit(f"TTPal does not answer. Is the access for programs turned on? ({error.reason})")
+        sys.exit(f"Omni LCD does not answer. Is the access for programs turned on? ({error.reason})")
 
 
 def main():
