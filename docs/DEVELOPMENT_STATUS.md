@@ -99,7 +99,7 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
   picture itself changes, and are saved shortly after the last one. Checked on both
   LCDs, with undo. The preview for a display that is not connected is not tested.
 - CPU temperature needs a kernel driver. Omni LCD reads it from the shared memory of
-  AIDA64 instead; tested with simulated memory, not with AIDA64 itself yet. The AMD
+  AIDA64 instead; checked on both LCDs with AIDA64 Extreme 8.20 (trial). The AMD
   Ryzen Master SDK is no option: it needs a signed agreement and administrator rights.
 - The values can be transparent, or acrylic: the picture shows through the letters,
   blurred and tinted. Sections can have a background color with transparency.
