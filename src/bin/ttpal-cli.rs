@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use ttpal::benchmark::{self, Report, percentile};
+use ttpal::devices::catalog;
 use ttpal::devices::discovery::{DiscoveredDevice, discover, survey};
 use ttpal::devices::thermaltake::ThermaltakeLcd;
 use ttpal::devices::thermaltake::protocol::{Command, coolant_temperature};
@@ -35,7 +36,11 @@ enum Cmd {
     Devices,
     /// Describe USB devices of all manufacturers, to request support for a display
     /// (sends nothing to the devices and shows no serial numbers)
-    Report,
+    Report {
+        /// Print an entry for devices/devices.json instead, for one USB ID
+        #[arg(long, value_name = "VID:PID", value_parser = usb_id)]
+        entry: Option<(u16, u16)>,
+    },
     /// Send read-only queries: serial, firmware and status
     Inspect {
         #[command(flatten)]
@@ -230,7 +235,7 @@ fn main() -> Result<()> {
 
     match cli.command {
         Cmd::Devices => list_devices(),
-        Cmd::Report => report(),
+        Cmd::Report { entry } => report(entry),
         Cmd::Inspect { target } => {
             for (id, lcd) in connect(&target)? {
                 inspect(&id, &lcd);
@@ -360,12 +365,30 @@ fn play(
     }
 }
 
-fn report() -> Result<()> {
+/// `264A:233C` -> the two numbers.
+fn usb_id(text: &str) -> Result<(u16, u16), String> {
+    let number = |part: &str| u16::from_str_radix(part, 16).ok();
+    text.split_once(':')
+        .and_then(|(vendor, product)| Some((number(vendor)?, number(product)?)))
+        .ok_or_else(|| "expected an ID like 264A:233C".into())
+}
+
+fn report(entry: Option<(u16, u16)>) -> Result<()> {
+    let entries = survey()?;
+    if let Some(id) = entry {
+        let own: Vec<_> = entries
+            .into_iter()
+            .filter(|e| (e.vendor_id, e.product_id) == id)
+            .collect();
+        let device =
+            catalog::template(&own).context("no such device; run `report` without --entry")?;
+        println!("{}", serde_json::to_string_pretty(&device)?);
+        return Ok(());
+    }
     println!(
         "Report for a display request, ttpal-cli {}",
         env!("CARGO_PKG_VERSION")
     );
-    let entries = survey()?;
     let mut last = None;
     for e in &entries {
         let device = (e.vendor_id, e.product_id);
@@ -374,6 +397,9 @@ fn report() -> Result<()> {
                 "\n{:04X}:{:04X}  {} / {}",
                 e.vendor_id, e.product_id, e.manufacturer, e.product
             );
+            if let Some(known) = catalog::find(e.vendor_id, e.product_id) {
+                println!("  in the device list: {}, {:?}", known.name, known.status);
+            }
         }
         let reports = e
             .reports

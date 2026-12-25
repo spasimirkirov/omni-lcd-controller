@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Displays known to TTPal",
+  "description": "null means unknown. Never guess a value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "$schema",
+    "version",
+    "categories",
+    "devices"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "version": {
+      "const": 1
+    },
+    "categories": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "description"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z_]+$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "devices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/device"
+      }
+    }
+  },
+  "$defs": {
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "name",
+        "brand",
+        "category",
+        "status",
+        "usb",
+        "screen",
+        "interfaces",
+        "features",
+        "picture",
+        "measured_fps",
+        "official_software",
+        "protocol",
+        "notes"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+          "description": "Brand and product ID, for example thermaltake-233c"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "brand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "type": "string",
+          "description": "An id from categories"
+        },
+        "status": {
+          "enum": [
+            "supported",
+            "known",
+            "requested"
+          ],
+          "description": "supported: works in TTPal. known: the protocol is understood, but there is no driver. requested: only the facts below are known."
+        },
+        "usb": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vendor_id",
+            "product_id",
+            "manufacturer",
+            "product"
+          ],
+          "properties": {
+            "vendor_id": {
+              "type": "string",
+              "pattern": "^[0-9A-F]{4}$"
+            },
+            "product_id": {
+              "type": "string",
+              "pattern": "^[0-9A-F]{4}$"
+            },
+            "manufacturer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "product": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "screen": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "width",
+            "height",
+            "shape",
+            "diagonal_inches"
+          ],
+          "properties": {
+            "width": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "height": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 1
+            },
+            "shape": {
+              "enum": [
+                "circle",
+                "rectangle",
+                null
+              ]
+            },
+            "diagonal_inches": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "description": "As the display is built, before any rotation"
+        },
+        "interfaces": {
+          "type": "array",
+          "description": "HID interfaces. Report lengths in bytes as Windows gives them, including the report ID.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "number",
+              "usage_page",
+              "usage",
+              "input",
+              "output",
+              "feature",
+              "role"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "usage_page": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{4}$"
+              },
+              "usage": {
+                "type": "string",
+                "pattern": "^[0-9A-F]{4}$"
+              },
+              "input": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "output": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "feature": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "role": {
+                "enum": [
+                  "control",
+                  "frames",
+                  null
+                ]
+              }
+            }
+          }
+        },
+        "features": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "brightness",
+            "coolant_temperature"
+          ],
+          "properties": {
+            "brightness": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "coolant_temperature": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          }
+        },
+        "picture": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "format",
+            "chroma",
+            "max_bytes"
+          ],
+          "properties": {
+            "format": {
+              "enum": [
+                "jpeg",
+                "rgb565",
+                "rgb888",
+                "other",
+                null
+              ]
+            },
+            "chroma": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "max_bytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "description": "The largest picture TTPal sends"
+            }
+          }
+        },
+        "measured_fps": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "simple",
+            "detailed"
+          ],
+          "properties": {
+            "simple": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "detailed": {
+              "type": [
+                "number",
+                "null"
+              ]
+            }
+          },
+          "description": "Pictures per second the display answered, not advertised values"
+        },
+        "official_software": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "protocol": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "File or link that documents the protocol"
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -24,9 +24,9 @@ body:
   - type: textarea
     id: report
     attributes:
-      label: Output of the command
-      description: The part about the display from `ttpal-cli.exe report`, or from the second command in the guide.
-      render: text
+      label: Data entry
+      description: Output of `ttpal-cli.exe report --entry VID:PID`, completed as far as you can; leave null for unknown values. If the display is not a HID device, paste its lines from the second command in the guide.
+      render: json
     validations:
       required: true
   - type: input

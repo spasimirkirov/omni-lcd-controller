@@ -33,7 +33,7 @@ pub struct Profile {
     pub capabilities: DisplayCapabilities,
 }
 
-const PROFILES: &[Profile] = &[
+pub(super) const PROFILES: &[Profile] = &[
     Profile {
         product_id: 0x233C,
         name: "Thermaltake 2.1\" round LCD",

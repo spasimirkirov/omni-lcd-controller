@@ -1,0 +1,138 @@
+{
+  "$schema": "./devices.schema.json",
+  "version": 1,
+  "categories": [
+    {
+      "id": "cpu_cooler",
+      "name": "CPU Cooler",
+      "description": "On the pump or block of a cooler"
+    },
+    {
+      "id": "external_display",
+      "name": "External Display",
+      "description": "A separate panel in or on the case"
+    },
+    {
+      "id": "case_display",
+      "name": "Case Display",
+      "description": "Built into the computer case"
+    },
+    {
+      "id": "other",
+      "name": "Other",
+      "description": "Anything else, explained in the notes"
+    }
+  ],
+  "devices": [
+    {
+      "id": "thermaltake-233c",
+      "name": "Thermaltake 2.1\" round LCD",
+      "brand": "Thermaltake",
+      "category": "cpu_cooler",
+      "status": "supported",
+      "usb": {
+        "vendor_id": "264A",
+        "product_id": "233C",
+        "manufacturer": "HKC OVERSEAS LIMITED",
+        "product": "2.1 inch Round TFT LCD Display Module-B"
+      },
+      "screen": {
+        "width": 480,
+        "height": 480,
+        "shape": "circle",
+        "diagonal_inches": 2.1
+      },
+      "interfaces": [
+        {
+          "number": 0,
+          "usage_page": "FF06",
+          "usage": "0001",
+          "input": 441,
+          "output": 441,
+          "feature": 0,
+          "role": "control"
+        },
+        {
+          "number": 1,
+          "usage_page": "FF06",
+          "usage": "0001",
+          "input": 17,
+          "output": 1025,
+          "feature": 0,
+          "role": "frames"
+        }
+      ],
+      "features": {
+        "brightness": true,
+        "coolant_temperature": true
+      },
+      "picture": {
+        "format": "jpeg",
+        "chroma": "4:4:4",
+        "max_bytes": 260100
+      },
+      "measured_fps": {
+        "simple": 34,
+        "detailed": 23
+      },
+      "official_software": "TT RGB PLUS",
+      "protocol": "docs/research/thermaltake-lcd-protocol.md",
+      "notes": null
+    },
+    {
+      "id": "thermaltake-233d",
+      "name": "Thermaltake 3.9\" LCD panel",
+      "brand": "Thermaltake",
+      "category": "external_display",
+      "status": "supported",
+      "usb": {
+        "vendor_id": "264A",
+        "product_id": "233D",
+        "manufacturer": "HKC OVERSEAS LIMITED",
+        "product": "3.9 inch Bar Type TFT LCD Display Module-B"
+      },
+      "screen": {
+        "width": 480,
+        "height": 128,
+        "shape": "rectangle",
+        "diagonal_inches": 3.9
+      },
+      "interfaces": [
+        {
+          "number": 0,
+          "usage_page": "FF06",
+          "usage": "0001",
+          "input": 441,
+          "output": 441,
+          "feature": 0,
+          "role": "control"
+        },
+        {
+          "number": 1,
+          "usage_page": "FF06",
+          "usage": "0001",
+          "input": 17,
+          "output": 1025,
+          "feature": 0,
+          "role": "frames"
+        }
+      ],
+      "features": {
+        "brightness": true,
+        "coolant_temperature": false
+      },
+      "picture": {
+        "format": "jpeg",
+        "chroma": "4:4:4",
+        "max_bytes": 260100
+      },
+      "measured_fps": {
+        "simple": 60,
+        "detailed": null
+      },
+      "official_software": "TT RGB PLUS",
+      "protocol": "docs/research/thermaltake-lcd-protocol.md",
+      "notes": null
+    }
+  ]
+}

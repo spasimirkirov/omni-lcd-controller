@@ -1,5 +1,6 @@
 //! Device abstraction. Nothing outside `devices::thermaltake` builds USB packets.
 
+pub mod catalog;
 pub mod discovery;
 pub mod hotplug;
 pub mod thermaltake;

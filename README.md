@@ -56,7 +56,8 @@ port unless you turn on the local API, which only this computer can reach.
 
 Very detailed pictures are slower on the round display. Other Thermaltake
 displays are not supported yet, and neither are those of other manufacturers. See
-[how to get your display supported](docs/ADD_A_DISPLAY.md).
+[how to get your display supported](docs/ADD_A_DISPLAY.md) and the
+[list of known displays](devices/README.md) with their technical data.
 
 ## Install
 

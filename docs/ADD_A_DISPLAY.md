@@ -33,6 +33,20 @@ Not sure which one is the display? Shut the computer down, disconnect the displa
 USB cable, start again and repeat the command. The entry that disappeared is the
 display. Do not disconnect the pump or its power cable.
 
+If it says `in the device list`, the display is already known; the word after the name
+tells whether it is supported.
+
+Then create a data entry for it, with its ID from the list:
+
+```powershell
+.\ttpal-cli.exe report --entry 264A:233C
+```
+
+The USB data is filled in. Complete what you know: name, brand, category, screen size
+and shape, brightness, official program. **Leave `null` where you are not sure**; a
+missing value is better than a wrong one. The [device list](../devices/README.md)
+explains the fields.
+
 ## 2. If it is not in the list
 
 Some displays are not HID devices. This command lists all connected USB devices,
@@ -53,7 +67,7 @@ Open an issue on GitHub and choose **Request a display**. It asks for:
 | --- | --- |
 | Product and exact model | cooler or case name, link to the product page |
 | USB ID | `264A:233C` |
-| Output of the command above | only the part of the display is enough |
+| The data entry | output of `report --entry`, completed as far as you can |
 | Resolution and shape | 480x480, round |
 | Official program and its version | TT RGB PLUS, version from its About page |
 | What the official program can do | pictures, GIF, brightness, rotation |
