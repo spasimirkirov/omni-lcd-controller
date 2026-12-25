@@ -151,7 +151,7 @@ fn visible(source: u32, target: u32, scale: f64, offset: f64) -> Option<Span> {
 
 fn flatten(source: &RgbaImage, background: [u8; 3]) -> RgbImage {
     let mut out = Vec::with_capacity(source.as_raw().len() / 4 * 3);
-    for pixel in source.as_raw().chunks_exact(4) {
+    for pixel in source.as_raw().as_chunks::<4>().0 {
         let alpha = u32::from(pixel[3]);
         if alpha == 255 {
             out.extend_from_slice(&pixel[..3]);

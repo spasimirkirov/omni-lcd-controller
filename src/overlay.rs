@@ -154,8 +154,8 @@ impl Layer {
         if pixels.dimensions() != picture.dimensions() {
             return;
         }
-        let layer = pixels.as_raw().chunks_exact(4);
-        for (target, source) in picture.as_mut().chunks_exact_mut(3).zip(layer) {
+        let layer = pixels.as_raw().as_chunks::<4>().0;
+        for (target, source) in picture.as_chunks_mut::<3>().0.iter_mut().zip(layer) {
             let alpha = u32::from(source[3]);
             if alpha != 0 {
                 for (t, s) in target.iter_mut().zip(source) {

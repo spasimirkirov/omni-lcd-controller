@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # The version used for development; newer ones may add lints.
+  RUSTUP_TOOLCHAIN: "1.97.1"
+
 jobs:
   check:
     uses: ./.github/workflows/ci.yml
@@ -25,6 +29,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+
       - name: Compare the tag with Cargo.toml
         run: |
           version="$(cargo metadata --format-version=1 --no-deps --locked | jq -r '.packages[0].version')"
@@ -33,7 +39,6 @@ jobs:
             exit 1
           fi
 
-      - run: rustup toolchain install stable --profile minimal
       - run: cargo build --release --locked
 
       - name: Package
