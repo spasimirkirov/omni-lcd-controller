@@ -1,6 +1,8 @@
 //! TTPal core library: Thermaltake LCD discovery, communication and test tooling.
 
 pub mod benchmark;
+pub mod config;
+pub mod controller;
 pub mod devices;
 pub mod encoder;
 pub mod media;

@@ -2,8 +2,10 @@
 
 use image::imageops::{self, FilterType};
 use image::{Rgb, RgbImage, RgbaImage};
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Scaling {
     /// Whole picture visible, bars where the aspect ratio differs.
     #[default]
@@ -14,13 +16,13 @@ pub enum Scaling {
     Stretch,
     /// Original pixels, centred, cropped if larger than the display.
     CenterCrop,
-    /// `scale` 1.0 keeps the original pixels; `x`/`y` move the picture's centre
-    /// away from the display's centre, in display pixels.
+    /// `scale` 1.0 just covers the display, like `Fill`; `x`/`y` move the
+    /// picture's centre away from the display's centre, in display pixels.
     Manual { scale: f64, x: f64, y: f64 },
 }
 
 /// Clockwise rotation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Rotation {
     #[default]
     R0,
@@ -30,7 +32,8 @@ pub enum Rotation {
 }
 
 /// Rotation is applied first, then the flips, then scaling.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Transform {
     pub scaling: Scaling,
     pub rotation: Rotation,
@@ -39,17 +42,38 @@ pub struct Transform {
     pub background: [u8; 3],
 }
 
+impl Rotation {
+    /// Whether width and height trade places.
+    pub fn swaps_axes(self) -> bool {
+        matches!(self, Self::R90 | Self::R270)
+    }
+
+    pub fn inverse(self) -> Self {
+        match self {
+            Self::R90 => Self::R270,
+            Self::R270 => Self::R90,
+            other => other,
+        }
+    }
+
+    pub fn apply(self, mut picture: RgbImage) -> RgbImage {
+        match self {
+            Self::R0 => picture,
+            Self::R90 => imageops::rotate90(&picture),
+            Self::R180 => {
+                imageops::rotate180_in_place(&mut picture);
+                picture
+            }
+            Self::R270 => imageops::rotate270(&picture),
+        }
+    }
+}
+
 impl Transform {
     pub fn apply(&self, source: &RgbaImage, width: u32, height: u32) -> RgbImage {
         // Flattening before scaling keeps hidden colours of transparent pixels
         // from bleeding into the edges.
-        let mut picture = flatten(source, self.background);
-        match self.rotation {
-            Rotation::R0 => {}
-            Rotation::R90 => picture = imageops::rotate90(&picture),
-            Rotation::R180 => imageops::rotate180_in_place(&mut picture),
-            Rotation::R270 => picture = imageops::rotate270(&picture),
-        }
+        let mut picture = self.rotation.apply(flatten(source, self.background));
         if self.flip_horizontal {
             imageops::flip_horizontal_in_place(&mut picture);
         }
@@ -68,6 +92,7 @@ impl Transform {
             Scaling::Manual { scale, x, y } => {
                 let scale = if scale.is_finite() { scale } else { 1.0 };
                 let scale = scale.clamp(0.01, 100.0);
+                let scale = scale * ratio_x.max(ratio_y);
                 (scale, scale, x, y)
             }
         };
@@ -194,7 +219,7 @@ mod tests {
     #[test]
     fn manual_position_moves_and_may_leave_the_display() {
         let manual = |scale, x, y| with(Scaling::Manual { scale, x, y });
-        let out = manual(2.0, 100.0, 0.0).apply(&halves(20, 20), 480, 128);
+        let out = manual(2.0 / 24.0, 100.0, 0.0).apply(&halves(20, 20), 480, 128);
         assert_eq!(out.get_pixel(319, 64), &BACK);
         assert_eq!(out.get_pixel(321, 64), &RED);
         assert_eq!(out.get_pixel(358, 64), &GREEN);

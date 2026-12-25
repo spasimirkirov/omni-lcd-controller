@@ -33,6 +33,8 @@ enum Command {
     Pause(bool),
     Speed(f64),
     MaxFps(u32),
+    Brightness(Option<u8>),
+    AutoReconnect(bool),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -48,6 +50,8 @@ pub struct Status {
     pub unanswered: u64,
     pub cached_bytes: usize,
     pub fully_cached: bool,
+    /// The frame currently on the display.
+    pub frame: Option<EncodedFrame>,
     pub device_error: Option<String>,
     pub media_error: Option<String>,
 }
@@ -77,7 +81,9 @@ impl Player {
                     playback: None,
                     speed: 1.0,
                     interval: interval(max_fps),
-                    retry_at: Instant::now(),
+                    retry_at: Some(Instant::now()),
+                    auto_reconnect: true,
+                    brightness: None,
                     retry_delay: FIRST_RETRY,
                     slot: Instant::now(),
                     last_sent: None,
@@ -112,6 +118,15 @@ impl Player {
     /// Upper limit; slower media is not sent more often.
     pub fn set_max_fps(&self, fps: u32) {
         self.send(Command::MaxFps(fps));
+    }
+
+    /// `None` leaves the display's own brightness alone.
+    pub fn set_brightness(&self, percent: Option<u8>) {
+        self.send(Command::Brightness(percent));
+    }
+
+    pub fn set_auto_reconnect(&self, enabled: bool) {
+        self.send(Command::AutoReconnect(enabled));
     }
 
     pub fn status(&self) -> Status {
@@ -247,7 +262,10 @@ struct Worker {
     playback: Option<Playback>,
     speed: f64,
     interval: Duration,
-    retry_at: Instant,
+    /// `None` when automatic reconnection is off and the display failed.
+    retry_at: Option<Instant>,
+    auto_reconnect: bool,
+    brightness: Option<u8>,
     retry_delay: Duration,
     /// Earliest time for the next frame under the FPS limit.
     slot: Instant,
@@ -264,11 +282,12 @@ impl Worker {
                     Err(TryRecvError::Disconnected) => return,
                 }
             }
-            if !self.status.connected && Instant::now() >= self.retry_at {
+            if !self.status.connected && self.retry_at.is_some_and(|at| Instant::now() >= at) {
                 match self.driver.connect() {
                     Ok(()) => {
                         self.status.connected = true;
                         self.last_sent = None;
+                        self.apply_brightness();
                     }
                     Err(e) => self.device_failed(e.to_string()),
                 }
@@ -276,7 +295,7 @@ impl Worker {
             let wake = if self.status.connected {
                 self.play()
             } else {
-                Some(self.retry_at)
+                self.retry_at
             };
             lock(&self.shared).clone_from(&self.status);
             match self.wait(wake) {
@@ -303,6 +322,7 @@ impl Worker {
                 self.playback = None;
                 self.last_sent = None;
                 self.status.playing = None;
+                self.status.frame = None;
                 self.status.paused = false;
             }
             Command::Pause(paused) => {
@@ -321,6 +341,20 @@ impl Worker {
             Command::MaxFps(fps) => {
                 self.interval = interval(fps);
                 self.slot = now;
+            }
+            Command::Brightness(percent) => {
+                if self.brightness != percent {
+                    self.brightness = percent;
+                    if self.status.connected {
+                        self.apply_brightness();
+                    }
+                }
+            }
+            Command::AutoReconnect(enabled) => {
+                self.auto_reconnect = enabled;
+                if enabled && !self.status.connected {
+                    self.retry_at.get_or_insert(now);
+                }
             }
         }
     }
@@ -350,6 +384,7 @@ impl Worker {
             match self.driver.send_frame(&frame) {
                 Ok(receipt) => {
                     playback.current_sent = true;
+                    self.status.frame = Some(frame.clone());
                     self.last_sent = Some((now, frame));
                     self.status.sent += 1;
                     self.status.unanswered += u64::from(receipt.acknowledged.is_none());
@@ -358,7 +393,7 @@ impl Worker {
                 }
                 Err(e) => {
                     self.device_failed(e.to_string());
-                    return Some(self.retry_at);
+                    return self.retry_at;
                 }
             }
             let next = playback.ends.and_then(|ends| playback.clock.when(ends));
@@ -375,11 +410,22 @@ impl Worker {
         )
     }
 
+    fn apply_brightness(&mut self) {
+        if let Some(percent) = self.brightness
+            && let Err(e) = self.driver.set_brightness(percent)
+        {
+            self.device_failed(e.to_string());
+        }
+    }
+
     fn device_failed(&mut self, error: String) {
+        log::warn!("display failed: {error}");
         self.driver.disconnect();
         self.status.connected = false;
         self.status.device_error = Some(error);
-        self.retry_at = Instant::now() + self.retry_delay;
+        self.retry_at = self
+            .auto_reconnect
+            .then(|| Instant::now() + self.retry_delay);
         self.retry_delay = (self.retry_delay * 2).min(LAST_RETRY);
     }
 

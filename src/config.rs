@@ -1,0 +1,265 @@
+//! Persistent settings, stored as JSON in `%LOCALAPPDATA%\TTPal`.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::media::RenderOptions;
+use crate::media::transform::{Rotation, Transform};
+use crate::player::Media;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub start_minimized: bool,
+    pub minimize_to_tray: bool,
+    pub close_to_tray: bool,
+    pub auto_reconnect: bool,
+    /// Used for displays that have no profile yet.
+    pub default_fps: u32,
+    /// Limit for encoded frames, per display.
+    pub cache_mb: u32,
+    pub log_level: log::LevelFilter,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            start_minimized: false,
+            minimize_to_tray: false,
+            close_to_tray: true,
+            auto_reconnect: true,
+            default_fps: 30,
+            cache_mb: 16,
+            log_level: log::LevelFilter::Info,
+        }
+    }
+}
+
+/// What one display shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Profile {
+    pub media: Option<PathBuf>,
+    pub transform: Transform,
+    pub quality: u8,
+    pub looping: bool,
+    pub speed: f64,
+    pub max_fps: u32,
+    /// `None` leaves the display's own brightness alone.
+    pub brightness: Option<u8>,
+}
+
+impl Default for Profile {
+    fn default() -> Self {
+        Self {
+            media: None,
+            transform: Transform::default(),
+            quality: 85,
+            looping: true,
+            speed: 1.0,
+            max_fps: 30,
+            brightness: None,
+        }
+    }
+}
+
+impl Profile {
+    pub fn media(&self, orientation: Rotation, cache_mb: u32) -> Option<Media> {
+        Some(Media {
+            path: self.media.clone()?,
+            render: RenderOptions {
+                orientation,
+                transform: self.transform,
+                quality: self.quality,
+                cache_bytes: cache_mb as usize * 1024 * 1024,
+            },
+            looping: self.looping,
+        })
+    }
+
+    pub fn export(&self, path: &Path) -> Result<(), ConfigError> {
+        write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        Ok(())
+    }
+
+    pub fn import(path: &Path) -> Result<Self, ConfigError> {
+        Ok(serde_json::from_slice(&fs::read(path)?)?)
+    }
+}
+
+/// The orientation belongs to the display, not to the profile, so that profiles
+/// can be shared between displays.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DeviceConfig {
+    pub orientation: Rotation,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Config {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub settings: Settings,
+    /// By device ID.
+    #[serde(default)]
+    pub devices: BTreeMap<String, DeviceConfig>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            settings: Settings::default(),
+            devices: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("{0}")]
+    Io(#[from] std::io::Error),
+    #[error("invalid file: {0}")]
+    Format(#[from] serde_json::Error),
+}
+
+/// `%LOCALAPPDATA%\TTPal`
+pub fn data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .map_or_else(std::env::temp_dir, PathBuf::from)
+        .join("TTPal")
+}
+
+impl Config {
+    /// Loads the file, or defaults if there is none. An unreadable file is moved
+    /// aside, never overwritten; the second value explains that to the user.
+    pub fn load(path: &Path) -> (Self, Option<String>) {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Self::default(), None),
+            Err(e) => return (Self::default(), Some(format!("Cannot read settings: {e}"))),
+        };
+        let problem = match serde_json::from_slice::<Self>(&bytes) {
+            Ok(config) if config.schema_version == SCHEMA_VERSION => return (config, None),
+            Ok(config) => format!("unknown version {}", config.schema_version),
+            Err(e) => e.to_string(),
+        };
+        let seconds = std::time::UNIX_EPOCH
+            .elapsed()
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let backup = path.with_extension(format!("{seconds}.bak"));
+        let kept = match fs::rename(path, &backup) {
+            Ok(()) => format!("The old file was kept as {}.", backup.display()),
+            Err(e) => format!("It could not be moved aside: {e}."),
+        };
+        let message = format!("Settings could not be loaded ({problem}). {kept}");
+        (Self::default(), Some(message))
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
+        write_atomic(path, &serde_json::to_vec_pretty(self)?)?;
+        Ok(())
+    }
+}
+
+/// Readers see either the old or the new content, even after a crash.
+fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".tmp");
+    let temporary = path.with_file_name(name);
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media::transform::{Rotation, Scaling};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(name: &str) -> Self {
+            let name = format!("ttpal-config-{}-{name}", std::process::id());
+            let path = std::env::temp_dir().join(name);
+            fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn round_trip() {
+        let dir = TempDir::new("round");
+        let path = dir.0.join("nested").join("config.json");
+        let mut config = Config::default();
+        let profile = Profile {
+            media: Some("C:/pictures/анимация.gif".into()),
+            transform: Transform {
+                scaling: Scaling::Manual {
+                    scale: 1.5,
+                    x: -3.0,
+                    y: 4.0,
+                },
+                rotation: Rotation::R270,
+                background: [1, 2, 3],
+                ..Default::default()
+            },
+            brightness: Some(40),
+            ..Default::default()
+        };
+        let device = DeviceConfig {
+            orientation: Rotation::R180,
+            profile,
+        };
+        config.devices.insert("233c-x".into(), device);
+        config.save(&path).unwrap();
+        // Saving over an existing file works too.
+        config.settings.cache_mb = 8;
+        config.save(&path).unwrap();
+        assert_eq!(Config::load(&path), (config, None));
+        assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn missing_fields_get_defaults() {
+        let text = r#"{"schema_version": 1, "settings": {"cache_mb": 4}, "devices": {"a": {}}}"#;
+        let config: Config = serde_json::from_str(text).unwrap();
+        assert_eq!(config.settings.cache_mb, 4);
+        assert!(config.settings.close_to_tray);
+        assert_eq!(config.devices["a"], DeviceConfig::default());
+    }
+
+    #[test]
+    fn damaged_or_newer_files_are_kept() {
+        for (name, text) in [("bad", "{oops"), ("new", r#"{"schema_version": 99}"#)] {
+            let dir = TempDir::new(name);
+            let path = dir.0.join("config.json");
+            fs::write(&path, text).unwrap();
+            let (config, warning) = Config::load(&path);
+            assert_eq!(config, Config::default());
+            assert!(warning.is_some());
+            let backup = fs::read_dir(&dir.0).unwrap().next().unwrap().unwrap();
+            assert!(backup.path().extension().unwrap() == "bak");
+            assert_eq!(fs::read_to_string(backup.path()).unwrap(), text);
+        }
+    }
+}

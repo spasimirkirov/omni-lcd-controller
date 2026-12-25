@@ -142,6 +142,10 @@ impl DisplayDriver for ThermaltakeLcd {
         self.handles = None;
     }
 
+    fn set_brightness(&mut self, percent: u8) -> Result<(), DriverError> {
+        self.command(Command::Brightness(percent.min(100)))
+    }
+
     fn send_frame(&mut self, frame: &EncodedFrame) -> Result<FrameReceipt, DriverError> {
         let size = frame.jpeg.len();
         if size == 0 || size > protocol::MAX_JPEG_LEN {

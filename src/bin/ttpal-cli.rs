@@ -110,7 +110,7 @@ struct MediaArgs {
     file: PathBuf,
     #[arg(long, value_enum, default_value = "fit")]
     scaling: ScalingArg,
-    /// Picture size for `--scaling manual`; 1 keeps the original pixels
+    /// Picture size for `--scaling manual`; 1 just covers the display
     #[arg(long, default_value_t = 1.0)]
     zoom: f64,
     /// Horizontal offset in pixels for `--scaling manual`
@@ -119,6 +119,9 @@ struct MediaArgs {
     /// Vertical offset in pixels for `--scaling manual`
     #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
     y: f64,
+    /// How the display is mounted: 0, 90, 180 or 270 turns the final picture
+    #[arg(long, default_value = "0", value_parser = parse_rotation)]
+    orientation: Rotation,
     /// Clockwise rotation: 0, 90, 180 or 270
     #[arg(long, default_value = "0", value_parser = parse_rotation)]
     rotate: Rotation,
@@ -180,6 +183,7 @@ impl MediaArgs {
         Media {
             path: self.file.clone(),
             render: RenderOptions {
+                orientation: self.orientation,
                 transform: Transform {
                     scaling: match self.scaling {
                         ScalingArg::Fit => Scaling::Fit,

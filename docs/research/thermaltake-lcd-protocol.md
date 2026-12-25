@@ -10,9 +10,9 @@ Confidence labels:
 - **Hypothesis** / **Unknown**.
 
 > Hardware tests ran on one 233C (firmware reply `42`) and one 233D (firmware
-> reply `46`). The owner watched the test patterns and the animation on
-> both LCDs and approved the result (2026-12-25), without itemised notes on
-> orientation, colours or large frames.
+> reply `46`). The owner watched both LCDs at the same time (2026-12-25):
+> colours look right, and the round LCD showed the picture upside down in this
+> installation. TTPal corrects that with an orientation setting per display.
 
 ## Sources
 

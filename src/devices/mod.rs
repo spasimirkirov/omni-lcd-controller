@@ -1,12 +1,15 @@
 //! Device abstraction. Nothing outside `devices::thermaltake` builds USB packets.
 
 pub mod discovery;
+pub mod hotplug;
 pub mod thermaltake;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use hidapi::{HidApi, HidResult};
+
+use crate::media::transform::Rotation;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplayShape {
@@ -22,6 +25,17 @@ pub struct DisplayCapabilities {
     pub brightness: bool,
     /// Largest JPEG the display protocol can carry.
     pub max_frame_bytes: usize,
+}
+
+impl DisplayCapabilities {
+    /// Width and height as the viewer sees them.
+    pub fn visible_size(&self, orientation: Rotation) -> (u32, u32) {
+        if orientation.swaps_axes() {
+            (self.height, self.width)
+        } else {
+            (self.width, self.height)
+        }
+    }
 }
 
 /// A baseline JPEG that already matches the target display's resolution.
@@ -75,4 +89,8 @@ pub trait DisplayDriver: Send {
     fn connect(&mut self) -> Result<(), DriverError>;
     fn disconnect(&mut self);
     fn send_frame(&mut self, frame: &EncodedFrame) -> Result<FrameReceipt, DriverError>;
+    /// Backlight in percent. Displays without this capability ignore it.
+    fn set_brightness(&mut self, _percent: u8) -> Result<(), DriverError> {
+        Ok(())
+    }
 }

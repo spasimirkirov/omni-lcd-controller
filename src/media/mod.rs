@@ -16,7 +16,7 @@ use image::{
 
 use crate::devices::{DisplayCapabilities, EncodedFrame};
 use crate::encoder;
-use transform::Transform;
+use transform::{Rotation, Transform};
 
 /// Default limit for the encoded frames kept in memory per display.
 pub const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -43,6 +43,9 @@ pub enum MediaError {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RenderOptions {
+    /// How the picture must be turned so that it looks upright on a display that
+    /// is mounted sideways or upside down.
+    pub orientation: Rotation,
     pub transform: Transform,
     pub quality: u8,
     pub cache_bytes: usize,
@@ -51,6 +54,7 @@ pub struct RenderOptions {
 impl Default for RenderOptions {
     fn default() -> Self {
         Self {
+            orientation: Rotation::default(),
             transform: Transform::default(),
             quality: 85,
             cache_bytes: DEFAULT_CACHE_BYTES,
@@ -210,10 +214,9 @@ impl MediaReader {
 
     fn encode(&self, picture: &RgbaImage) -> Result<EncodedFrame, MediaError> {
         let caps = &self.capabilities;
-        let canvas = self
-            .options
-            .transform
-            .apply(picture, caps.width, caps.height);
+        let (width, height) = caps.visible_size(self.options.orientation);
+        let upright = self.options.transform.apply(picture, width, height);
+        let canvas = self.options.orientation.apply(upright);
         let mut quality = self.options.quality.clamp(1, 100);
         loop {
             let jpeg = encoder::encode_jpeg(&canvas, quality)?;
@@ -456,6 +459,25 @@ pub(crate) mod tests {
             let frames = pass(&mut reader);
             assert_eq!(frames.len(), 1, "{format:?}");
             assert_eq!(colors(&frames[0]), "rr", "{format:?}");
+        }
+    }
+
+    #[test]
+    fn sideways_display_gets_a_portrait_picture_turned_to_its_native_size() {
+        // Seen upright: red top half, green bottom half, on a 16x32 display.
+        let picture = image::RgbImage::from_fn(16, 32, |_, y| {
+            image::Rgb(if y < 16 { [255, 0, 0] } else { [0, 255, 0] })
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut bytes, ImageFormat::Png).unwrap();
+        let file = TempFile::new("sideways.png", bytes.get_ref());
+        for (orientation, expected) in [(Rotation::R90, "gr"), (Rotation::R270, "rg")] {
+            let options = RenderOptions {
+                orientation,
+                ..Default::default()
+            };
+            let frame = &pass(&mut open(&file, options))[0];
+            assert_eq!(colors(frame), expected);
         }
     }
 

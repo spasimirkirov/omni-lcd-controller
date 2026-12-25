@@ -30,8 +30,8 @@ Tests performed (2026-12-25):
   set, 0.55% machine CPU. See [the results](benchmarks/initial-hardware-results.md).
 
 - Panel alone: 60 s at 60 FPS with simple frames, 3600 of 3600 answered.
-- The owner watched the test loop on both LCDs and approved it, without itemised
-  notes on orientation, colours or large frames.
+- The owner watched both LCDs at the same time: colours look right; the round LCD
+  is mounted upside down, which the 180 degree orientation setting corrects (confirmed by the owner).
 
 Not tested: `--stream-mode`; `--brightness`; unplugging the real USB device;
 sleep/resume.
