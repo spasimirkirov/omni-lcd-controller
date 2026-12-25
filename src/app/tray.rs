@@ -2,56 +2,50 @@
 
 use std::sync::Arc;
 
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+use tauri::AppHandle;
+use tauri::image::Image;
+use tauri::menu::MenuBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use ttpal::controller::Controller;
 
-use super::icon;
-use super::shell::{Event, Shell};
+use super::{icon, window};
 
-/// The icon disappears when the returned value is dropped.
-pub fn create(shell: &Shell) -> anyhow::Result<TrayIcon> {
-    let menu = Menu::new();
-    let mut events = Vec::new();
-    for (index, (text, event)) in [
-        ("Open control panel", Event::Open),
-        ("Pause all displays", Event::PauseAll),
-        ("Resume all displays", Event::ResumeAll),
-        ("Restore profiles", Event::RestoreAll),
-        ("Settings", Event::Settings),
-        ("Exit", Event::Exit),
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        if matches!(index, 1 | 4 | 5) {
-            menu.append(&PredefinedMenuItem::separator())?;
-        }
-        let item = MenuItem::new(text, true, None);
-        menu.append(&item)?;
-        events.push((item.id().clone(), event));
-    }
-    let clicked = shell.clone();
-    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
-        if let Some((_, event)) = events.iter().find(|(id, _)| *id == e.id) {
-            clicked.send(*event);
-        }
-    })));
-    let clicked = shell.clone();
-    TrayIconEvent::set_event_handler(Some(move |e| {
-        if let TrayIconEvent::Click {
-            button: MouseButton::Left,
-            button_state: MouseButtonState::Up,
-            ..
-        } = e
-        {
-            clicked.send(Event::Open);
-        }
-    }));
-    let icon = Icon::from_rgba(icon::pixels(), icon::SIZE, icon::SIZE)?;
-    Ok(TrayIconBuilder::new()
-        .with_tooltip("TTPal")
-        .with_icon(icon)
-        .with_menu(Box::new(menu))
-        .with_menu_on_left_click(false)
-        .build()?)
+pub fn create(app: &AppHandle, controller: Arc<Controller>) -> tauri::Result<()> {
+    let menu = MenuBuilder::new(app)
+        .text("open", "Open TTPal")
+        .separator()
+        .text("pause", "Pause all displays")
+        .text("resume", "Resume all displays")
+        .text("restore", "Restore profiles")
+        .separator()
+        .text("settings", "Settings")
+        .separator()
+        .text("exit", "Exit")
+        .build()?;
+    TrayIconBuilder::new()
+        .tooltip("TTPal")
+        .icon(Image::new_owned(icon::pixels(), icon::SIZE, icon::SIZE))
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(move |app, event| match event.id().as_ref() {
+            "open" => window::open(app, None),
+            "pause" => controller.set_all_paused(true),
+            "resume" => controller.set_all_paused(false),
+            "restore" => controller.restore_all(),
+            "settings" => window::open(app, Some("settings")),
+            "exit" => app.exit(0),
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                window::open(tray.app_handle(), None);
+            }
+        })
+        .build(app)?;
+    Ok(())
 }

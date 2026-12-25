@@ -1,5 +1,5 @@
-//! The media folder. The panel refers to files by name only, so a browser can
-//! never reach anything outside it.
+//! The media folder. The page refers to files by name only, so it can never
+//! reach anything outside it.
 
 use std::fs;
 use std::path::{Path, PathBuf};

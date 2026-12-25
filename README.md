@@ -38,8 +38,7 @@ Without sensor values TTPal needs less: see
 - **Stays out of the way**: an icon next to the clock, optional start with Windows,
   automatic reconnection.
 
-The control panel opens in your browser. It only works on your own computer, and
-TTPal sends nothing to the internet.
+TTPal has its own window, opens no network ports, and sends nothing to the internet.
 
 ## Supported displays
 
@@ -57,7 +56,7 @@ displays are not supported yet.
    also set TTPal to start with Windows. If TTPal is running, the installer asks
    before it closes it.
 2. Close TT RGB PLUS. Both programs cannot control the same displays at once.
-3. Start TTPal. The control panel opens in your browser.
+3. Start TTPal. Close the window whenever you like; the displays keep running.
 4. Choose a display, add a file and press **Apply and save**.
 
 No driver and no administrator rights are needed. To use TTPal without installing
@@ -76,7 +75,7 @@ delete the program and the folder.
 | Language | Rust, one native program |
 | Displays | USB HID through `hidapi` and the standard Windows driver |
 | Pictures | `image`, `jpeg-encoder`, `ab_glyph` |
-| Control panel | Plain HTML, CSS and JavaScript, served by `axum` over a WebSocket |
+| Window | [Tauri 2](https://tauri.app) with plain HTML, CSS and JavaScript |
 | Sensors | Windows functions, NVIDIA NVML, and the coolant sensor of the round display |
 
 ## Build
@@ -129,7 +128,7 @@ same files on your computer; it needs Git Bash, Python and
 | Problem | Solution |
 | --- | --- |
 | "In use by TT RGB PLUS" | Exit TT RGB PLUS from its tray icon. TTPal connects by itself. |
-| "This page has no access" | Open the control panel from the TTPal tray icon. |
+| The window does not open | Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2). Windows 11 already contains it. |
 | The picture is upside down | Change *How the display is mounted* on the display's page. |
 | Display not found | *Diagnostics*, then *Search for displays*. |
 | Reporting a problem | *Diagnostics*, then *Save report*. It contains no file names or serial numbers. |

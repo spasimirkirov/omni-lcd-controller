@@ -1,12 +1,6 @@
-// TTPal control panel. No frameworks and no external resources.
+// The page in the TTPal window. No frameworks and no external resources.
 
-const params = new URLSearchParams(location.hash.slice(1));
-if (params.get("token")) {
-  localStorage.setItem("token", params.get("token"));
-  // Keeps the token out of the address bar and the history.
-  history.replaceState(null, "", "/");
-}
-const token = localStorage.getItem("token") ?? "";
+const { invoke } = window.__TAURI__.core;
 
 const $ = (id) => document.getElementById(id);
 /** Creates an element: h("div", {class: "x", onclick: f}, ...children). */
@@ -22,14 +16,12 @@ function h(tag, props = {}, ...children) {
   return element;
 }
 
-let socket;
 let state = null;
-let page = params.get("page") || "dashboard"; // a page name or "device:<id>"
+let page = location.hash.slice(1) || "dashboard"; // a page name or "device:<id>"
 let drafts = {}; // unsaved configurations by device ID
 let errors = [];
 let refresh = () => {}; // updates the current page from `state`
 let rates = {};
-let connection = "connecting";
 let watched = "";
 const canvases = new Map(); // visible previews by device ID
 
@@ -55,36 +47,37 @@ function svg(tag, attributes, ...children) {
 const icon = (name) => svg("svg", { viewBox: "0 0 24 24", class: "icon", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
 
 const currentDevice = () => state?.devices.find((d) => `device:${d.id}` === page);
+/** Commands run one after another, because the order matters. */
+let commands = Promise.resolve();
 const send = (cmd, data = {}) => {
-  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ cmd, ...data }));
+  commands = commands.then(() => invoke("command", { command: { cmd, ...data } })).catch((e) => showError(String(e))).then(load);
 };
+const load = async () => update(await invoke("state"));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function connect() {
-  socket = new WebSocket(`ws://${location.host}/panel/socket`);
-  socket.binaryType = "arraybuffer";
-  socket.onopen = () => {
-    socket.send(token);
-    watch();
-  };
-  socket.onmessage = ({ data }) => {
-    if (typeof data !== "string") return drawFrame(data);
-    const message = JSON.parse(data);
-    if (message.type === "denied") {
-      connection = "denied";
-      banners();
-    } else if (message.type === "error") {
-      showError(message.message);
-    } else {
-      connection = "ok";
-      update(message);
+/** Repeats a task for the life of the window; each run waits for the last one. */
+async function repeat(task, ms) {
+  for (;;) {
+    try {
+      await task();
+    } catch (e) {
+      console.error(e);
     }
-  };
-  socket.onclose = () => {
-    if (connection === "denied") return;
-    connection = "lost";
-    banners();
-    setTimeout(connect, 2000);
-  };
+    await sleep(ms);
+  }
+}
+
+async function loadPictures() {
+  if (!watched || document.hidden) return;
+  const data = await invoke("pictures");
+  const view = new DataView(data);
+  for (let at = 0; at < data.byteLength;) {
+    const [turns, idLength, length] = [view.getUint8(at), view.getUint8(at + 1), view.getUint32(at + 2, true)];
+    const id = new TextDecoder().decode(new Uint8Array(data, at + 6, idLength));
+    at += 6 + idLength;
+    drawFrame(id, turns, new Uint8Array(data, at, length));
+    at += length;
+  }
 }
 
 /** Pictures are only requested while the page is visible. */
@@ -172,11 +165,6 @@ function showError(message) {
 let bannerKey = "";
 function banners() {
   const list = [];
-  if (connection === "denied") {
-    list.push(["", "This page has no access. Open the control panel from the TTPal icon next to the clock."]);
-  } else if (connection === "lost") {
-    list.push(["warn", "TTPal is not running. This page reconnects by itself."]);
-  }
   if (state?.vendor_running) {
     list.push(["warn", "TT RGB PLUS is running and controls the same displays. Close it to continue; TTPal connects by itself."]);
   }
@@ -194,11 +182,10 @@ function banners() {
 // ---- Display page ----
 
 /** Bytes: clockwise quarter turns for the hardware, length of the device ID, the ID, the JPEG. */
-async function drawFrame(buffer) {
-  const [turns, length] = new Uint8Array(buffer, 0, 2);
-  const target = canvases.get(new TextDecoder().decode(new Uint8Array(buffer, 2, length)));
+async function drawFrame(id, turns, jpeg) {
+  const target = canvases.get(id);
   if (!target) return;
-  const picture = await createImageBitmap(new Blob([new Uint8Array(buffer, 2 + length)], { type: "image/jpeg" }));
+  const picture = await createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }));
   const sideways = turns % 2 === 1;
   const [width, height] = sideways ? [picture.height, picture.width] : [picture.width, picture.height];
   if (target.width !== width || target.height !== height) Object.assign(target, { width, height });
@@ -389,10 +376,12 @@ function devicePage(id) {
   let libraryKey = "";
   const addFiles = async (files) => {
     for (const file of files) {
-      const response = await request(`/panel/media/${encodeURIComponent(file.name)}`, { method: "POST", body: file });
-      const text = await response.text();
-      if (response.ok) edit((p) => { p.media = text; });
-      else showError(`${file.name}: ${text}`);
+      try {
+        const name = await invoke("add_media", await file.arrayBuffer(), { headers: { name: encodeURIComponent(file.name) } });
+        edit((p) => { p.media = name; });
+      } catch (e) {
+        showError(`${file.name}: ${e}`);
+      }
     }
   };
   const picker = h("input", { type: "file", multiple: true, accept: ".png,.jpg,.jpeg,.bmp,.gif,.webp", hidden: true, onchange: () => { addFiles([...picker.files]); picker.value = ""; } });
@@ -421,7 +410,7 @@ function devicePage(id) {
     }));
   });
 
-  // Profile files stay in the browser; the media name must exist in the library.
+  // The page reads profile files itself; the media name must exist in the library.
   const importer = h("input", { type: "file", accept: ".json", hidden: true, onchange: async () => {
     try {
       const profile = JSON.parse(await importer.files[0].text());
@@ -545,16 +534,11 @@ function devicePage(id) {
       h("div", { class: "card" }, tabBar, panels.map(([, , panel]) => panel))));
 }
 
-const request = (url, options = {}) => fetch(url, { ...options, headers: { "x-ttpal-token": token } });
-
 const thumbnails = new Map();
 function thumbnail(name, bytes) {
   const key = `${name}:${bytes}`;
   if (!thumbnails.has(key)) {
-    thumbnails.set(key, request(`/panel/media/${encodeURIComponent(name)}`).then(async (response) => {
-      if (!response.ok) throw new Error(response.status);
-      return URL.createObjectURL(await response.blob());
-    }));
+    thumbnails.set(key, invoke("media", { name }).then((data) => URL.createObjectURL(new Blob([data]))));
   }
   return thumbnails.get(key);
 }
@@ -724,7 +708,7 @@ function settingsPage() {
   return h("div", { style: "max-width:640px" }, h("h1", { style: "margin-bottom:16px" }, "Settings"),
     h("div", { class: "card" }, h("h2", {}, "Start"),
       check("Launch with Windows (stays next to the clock)", () => state.autostart, (v) => send("autostart", { enabled: v })),
-      check("Open this panel when TTPal is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v))),
+      check("Open this window when TTPal is started by hand", () => state.settings.open_panel, (v) => change("open_panel", v))),
     h("div", { class: "card" }, h("h2", {}, "Displays"),
       check("Reconnect displays automatically", () => state.settings.auto_reconnect, (v) => change("auto_reconnect", v)),
       h("div", { class: "grid", style: "grid-template-columns:220px 1fr" },
@@ -740,11 +724,10 @@ function diagnosticsPage() {
   const usage = h("p", { class: "muted" });
   const text = h("pre", {}, "Loading…");
   const load = async () => {
-    const response = await request("/panel/report");
-    text.textContent = response.ok ? await response.text() : "The report is not available.";
+    text.textContent = await invoke("diagnostics");
   };
   load();
-  refresh = () => { usage.textContent = `Memory ${(state.memory / 1e6).toFixed(1)} MB, CPU ${state.cpu.toFixed(1)}% of one core (this panel included, the browser not)`; };
+  refresh = () => { usage.textContent = `Memory ${(state.memory / 1e6).toFixed(1)} MB, CPU ${state.cpu.toFixed(1)}% of one core (without this window)`; };
   return h("div", {}, h("h1", {}, "Diagnostics"), usage,
     h("div", { class: "row" }, h("button", { onclick: load }, "Refresh"),
       h("button", { onclick: () => send("rescan") }, "Search for displays"),
@@ -764,4 +747,7 @@ function aboutPage() {
 }
 
 const PAGES = { dashboard: dashboardPage, settings: settingsPage, diagnostics: diagnosticsPage, about: aboutPage };
-connect();
+window.openPage = open; // called by the tray menu
+addEventListener("contextmenu", (e) => { if (!e.target.closest("input, pre")) e.preventDefault(); });
+repeat(load, 500);
+repeat(loadPictures, 50);

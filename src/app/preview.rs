@@ -1,4 +1,4 @@
-//! Plays unsaved changes in the control panel instead of on the display, through the same
+//! Plays unsaved changes in the window instead of on the display, through the same
 //! worker, so the preview shows exactly what would be sent.
 
 use std::sync::Arc;

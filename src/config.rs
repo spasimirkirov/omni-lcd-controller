@@ -18,7 +18,7 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Open the control panel when TTPal is started by hand.
+    /// Open the window when TTPal is started by hand.
     pub open_panel: bool,
     pub auto_reconnect: bool,
     /// Used for displays that have no profile yet.
@@ -140,8 +140,14 @@ pub enum ConfigError {
     Format(#[from] serde_json::Error),
 }
 
+/// Overrides the data folder, for tests next to an installed copy.
+pub const DATA_DIR_VARIABLE: &str = "TTPAL_DATA_DIR";
+
 /// `%LOCALAPPDATA%\TTPal`
 pub fn data_dir() -> PathBuf {
+    if let Some(directory) = std::env::var_os(DATA_DIR_VARIABLE) {
+        return directory.into();
+    }
     std::env::var_os("LOCALAPPDATA")
         .map_or_else(std::env::temp_dir, PathBuf::from)
         .join("TTPal")

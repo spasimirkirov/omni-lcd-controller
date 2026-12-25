@@ -16,7 +16,7 @@ use protocol::{Command, FrameAck};
 
 pub const VENDOR_ID: u16 = 0x264A;
 
-/// Where a display sits. The control panel groups devices by it.
+/// Where a display sits. The window groups devices by it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {

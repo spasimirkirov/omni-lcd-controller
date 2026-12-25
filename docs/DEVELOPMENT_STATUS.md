@@ -65,18 +65,21 @@ simulated display.
 
 - Tray icon, single instance, start with Windows, settings with atomic writes and
   a schema version, USB arrival notifications, reconnection, log rotation.
-- Control panel in the browser on `127.0.0.1:47632` instead of the egui window
-  from the specification, at the owner's suggestion. Every request needs a secret
-  token, and foreign hosts and origins are refused. The window is in the history.
+- Tauri 2 window at the owner's request, instead of egui from the specification.
+  The page calls the program directly; there is no server and no open port. The
+  egui window and a version for the browser are in the history.
+- The window only exists while it is open. Closing it ends all WebView2 processes;
+  while it is open they take several hundred MB.
+- `TTPAL_DATA_DIR` starts a separate copy with its own data, for tests.
 - Dashboard, display pages grouped by kind, live preview of unsaved changes,
   cropping with the mouse, orientation per display, media library.
 
-Checked by hand in Chrome with both LCDs: preview, cropping, text dragging,
-applying, restoring after a restart, and refusal without a token (401), from a
-foreign origin and for a foreign host name (403).
+Checked in the window: adding files, refusing broken ones, preview, texts, export,
+all pages, closing and reopening, refusing to open other sites. Checked with the
+same page in Chrome and both LCDs: cropping, dragging texts, applying, restoring
+after a restart. Applying from the Tauri window is not checked on hardware yet.
 
-Not tested: start with Windows, unplugging a display, sleep and resume, other
-browsers.
+Not tested: start with Windows, unplugging a display, sleep and resume.
 
 ## Milestone 4 - Sensors and text: usable
 

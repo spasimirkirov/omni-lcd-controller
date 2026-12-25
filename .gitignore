@@ -1,6 +1,8 @@
 # Rust build output (Cargo.lock IS committed: TTPal is an application)
 /target/
 **/*.rs.bk
+# Schemas that tauri-build generates
+/gen/
 *.pdb
 
 # Internal planning notes, not part of the public project

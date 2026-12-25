@@ -36,6 +36,10 @@ Name: "desktopicon"; Description: "Create a &desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; Left over from 0.1.0-alpha.1, which used a page in the browser.
+Type: files; Name: "{localappdata}\TTPal\panel-token"
+
 [Icons]
 Name: "{autoprograms}\TTPal"; Filename: "{app}\ttpal.exe"
 Name: "{autodesktop}\TTPal"; Filename: "{app}\ttpal.exe"; Tasks: desktopicon
@@ -60,6 +64,26 @@ function OpenEvent(Access: DWORD; Inherit: BOOL; Name: String): THandle;
   external 'OpenEventW@kernel32.dll stdcall';
 function CloseHandle(Handle: THandle): BOOL;
   external 'CloseHandle@kernel32.dll stdcall';
+
+{ The window needs WebView2. Windows 11 contains it, Windows 10 usually does. }
+function HasWebView2: Boolean;
+var
+  Version: String;
+  Key: String;
+begin
+  Key := 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  Result := (RegQueryStringValue(HKLM32, 'SOFTWARE\' + Key, 'pv', Version) or
+    RegQueryStringValue(HKCU, 'Software\' + Key, 'pv', Version)) and
+    (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function InitializeSetup: Boolean;
+begin
+  Result := HasWebView2 or (SuppressibleMsgBox(
+    'TTPal needs the Microsoft Edge WebView2 Runtime for its window, and this computer does not have it.' + #13#10#13#10 +
+    'You can get it from Microsoft: https://developer.microsoft.com/microsoft-edge/webview2' + #13#10#13#10 +
+    'Do you want to continue anyway?', mbConfirmation, MB_YESNO, IDYES) = IDYES);
+end;
 
 { TTPal keeps this event open while it runs. }
 function IsRunning: Boolean;
