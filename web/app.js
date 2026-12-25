@@ -218,6 +218,7 @@ async function drawFrame(id, turns, jpeg) {
 const SENSORS = {
   cpu_load: { name: "CPU load", label: "CPU", unit: "%", max: 100 },
   coolant_temperature: { name: "Coolant temperature", label: "Water", unit: "°C", max: 70, digits: 1 },
+  cpu_temperature: { name: "CPU temperature", label: "CPU", unit: "°C", max: 100 },
   gpu_temperature: { name: "GPU temperature", label: "GPU", unit: "°C", max: 100 },
   gpu_load: { name: "GPU load", label: "GPU", unit: "%", max: 100 },
   gpu_memory: { name: "GPU memory", label: "VRAM", unit: " GB", digits: 1 },
@@ -240,7 +241,7 @@ const LAYOUTS = {
   cross: ["Both diagonals", ["Top", "Right", "Bottom", "Left"], "M0 0L100 100M0 100L100 0"],
 };
 /** What new sections show, in this order. */
-const FIRST = [["gpu_temperature", [251, 146, 60]], ["cpu_load", [34, 211, 238]], ["gpu_load", [74, 222, 128]], ["coolant_temperature", [96, 165, 250]]];
+const FIRST = [["cpu_temperature", [248, 113, 113]], ["gpu_temperature", [251, 146, 60]], ["cpu_load", [34, 211, 238]], ["gpu_load", [74, 222, 128]], ["coolant_temperature", [96, 165, 250]]];
 const COLORS = [["White", "#ffffff"], ["Cyan", "#22d3ee"], ["Green", "#4ade80"], ["Yellow", "#fde047"], ["Orange", "#fb923c"], ["Red", "#f87171"], ["Pink", "#f472b6"], ["Purple", "#c084fc"], ["Blue", "#60a5fa"]];
 const toHex = (rgb) => "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
 const fromHex = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
@@ -345,7 +346,8 @@ function devicePage(id) {
   const chooseLayout = (layout) => edit(({ overlay }) => {
     overlay.layout = layout;
     LAYOUTS[layout][1].forEach((_, i) => {
-      const [sensor, color] = FIRST.find(([name]) => !overlay.sections.some((s) => s?.sensor === name)) ?? FIRST[i];
+      const first = FIRST.filter(([name]) => state.cpu_temperature || name !== "cpu_temperature");
+      const [sensor, color] = first.find(([name]) => !overlay.sections.some((s) => s?.sensor === name)) ?? first[i];
       overlay.sections[i] ??= { sensor, color };
     });
   });
@@ -381,9 +383,23 @@ function devicePage(id) {
     });
     return row;
   });
+  const tint = color("Background color", (p) => p.overlay.backing_color, (p, v) => { p.overlay.backing_color = v; });
+  const seeThrough = slider("Transparency", { min: 0, max: 100 }, (v) => `${v}%`, (p) => 100 - p.overlay.backing_opacity, (p, v) => { p.overlay.backing_opacity = 100 - v; });
+  syncs.push(() => {
+    const clear = config().profile.overlay.backing === "clear";
+    for (const element of [tint, ...seeThrough]) element.style.display = clear ? "none" : "";
+  });
+  const source = h("p", { class: "hint" });
+  syncs.push(() => {
+    source.textContent = state.cpu_temperature ? "CPU temperature comes from AIDA64."
+      : "Windows gives the CPU temperature to kernel drivers only, and TTPal does not install one. If you have AIDA64, keep it running and turn on File, Preferences, Hardware Monitoring, External Applications, Enable shared memory. TTPal then shows it by itself.";
+  });
   const look = h("div", {}, h("div", { class: "grid", style: "margin:16px 0" },
     h("span", {}, "Look"), h("div", {}, segments([["number", "Number"], ["bar", "Number and bar"], ["ring", "Dial"]], (p) => p.overlay.style, (p, _, v) => { p.overlay.style = v; })),
     slider("Text size", { min: 30, max: 100 }, (v) => `${v}%`, (p) => p.overlay.size, (p, v) => { p.overlay.size = v; }),
+    h("span", {}, "Background"), h("div", { class: "row" },
+      segments([["clear", "None"], ["color", "Color"], ["acrylic", "Acrylic", "The picture is blurred behind the values"]], (p) => p.overlay.backing, (p, _, v) => { p.overlay.backing = v; }), tint),
+    seeThrough,
     h("span", {}, "Color for all"), h("div", { class: "row" }, swatches((p, v) => p.overlay.sections.forEach((s) => { s.color = v; })))), rows);
   syncs.push(() => { look.style.display = config().profile.overlay.layout === "off" ? "none" : ""; });
 
@@ -473,8 +489,7 @@ function devicePage(id) {
   syncs.push(() => { brightness[1].firstChild.disabled = config().profile.brightness == null; });
 
   const panels = [
-    ["sensors", "Sensors", h("div", {}, layouts, look,
-      h("p", { class: "hint" }, "CPU temperature is not offered, because Windows only provides it through a kernel driver, which TTPal does not install. The coolant temperature comes closest to it."))],
+    ["sensors", "Sensors", h("div", {}, layouts, look, source)],
     ["media", "Media", h("div", {},
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => picker.click() }, "Add files…"), picker,
         h("span", { class: "grow" }),
@@ -696,7 +711,7 @@ function dashboardPage() {
   return h("div", {}, h("h1", {}, "Dashboard"),
     h("section", {}, cards.length ? h("div", { class: "device-grid" }, cards) : emptyPage()),
     h("section", {}, h("div", { class: "row head" }, h("h2", {}, "Processor"), cpu),
-      h("div", { class: "tiles" }, add(tile("cpu_load")), add(tile("coolant_temperature")), add(tile("memory_used", () => hardware().memory_total)))),
+      h("div", { class: "tiles" }, add(tile("cpu_load")), state.cpu_temperature && add(tile("cpu_temperature")), add(tile("coolant_temperature")), add(tile("memory_used", () => hardware().memory_total)))),
     h("section", {}, h("div", { class: "row head" }, h("h2", {}, "Graphics card"), gpu),
       h("div", { class: "tiles" }, add(tile("gpu_temperature")), add(tile("gpu_load")), add(tile("gpu_memory", () => hardware().gpu_memory_total)), add(tile("gpu_power")))));
 }

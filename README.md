@@ -35,7 +35,7 @@ more, but only while it is open. Without sensor values TTPal needs less: see
   the preview. Turn, mirror and set the background color.
 - **Sensors over the picture** in ready-made arrangements: the whole display, rows,
   columns, quarters or diagonals. Choose the value and color of every section, the
-  text size, and numbers, bars or dials. Everything is fitted for you, also on the
+  text size, numbers, bars or dials, and a transparent or acrylic background. Everything is fitted for you, also on the
   round display.
 - **Changes show on the display at once**, and *Undo* takes them back.
 - **Upside down or sideways displays**: tell TTPal how each one is mounted.
@@ -125,8 +125,9 @@ same files on your computer; it needs Git Bash, Python and
 
 ## Limitations
 
-- CPU temperature is not available: on Windows it needs a kernel driver, which
-  TTPal does not install. The coolant temperature is.
+- CPU temperature needs a kernel driver on Windows, which TTPal does not install. It
+  is available while AIDA64 runs with *Preferences, Hardware Monitoring, External
+  Applications, Enable shared memory* turned on.
 - Graphics card readings need an NVIDIA card; only the first one is read.
 - TTPal does not control pumps, fans or RGB lighting.
 - Long or very detailed animations that do not fit in the cache use more processor

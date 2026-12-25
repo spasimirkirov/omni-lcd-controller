@@ -3,7 +3,7 @@
 use std::sync::OnceLock;
 
 use ab_glyph::{Font, FontVec, PxScale, ScaleFont, point};
-use image::{RgbImage, Rgba, RgbaImage};
+use image::{GrayImage, ImageBuffer, Luma, RgbImage, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 
 use crate::devices::DisplayShape;
@@ -100,6 +100,17 @@ pub enum Style {
     Ring,
 }
 
+/// What is behind the values of a section.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Backing {
+    #[default]
+    Clear,
+    Color,
+    /// The picture, blurred, under the color.
+    Acrylic,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Section {
@@ -124,6 +135,10 @@ pub struct Overlay {
     pub style: Style,
     /// Percent of the largest size at which everything fits.
     pub size: u8,
+    pub backing: Backing,
+    pub backing_color: [u8; 3],
+    /// Percent: 0 shows the picture, 100 only the color.
+    pub backing_opacity: u8,
     pub sections: Vec<Section>,
 }
 
@@ -133,6 +148,9 @@ impl Default for Overlay {
             layout: Layout::Off,
             style: Style::Number,
             size: 85,
+            backing: Backing::Clear,
+            backing_color: [0; 3],
+            backing_opacity: 40,
             sections: Vec::new(),
         }
     }
@@ -157,6 +175,7 @@ impl Overlay {
 fn traits(sensor: Sensor) -> (&'static str, &'static str, usize, Option<f32>) {
     match sensor {
         Sensor::CpuLoad => ("CPU", "100", 0, Some(100.0)),
+        Sensor::CpuTemperature => ("CPU", "00", 0, Some(100.0)),
         Sensor::CoolantTemperature => ("WATER", "00", 0, Some(70.0)),
         Sensor::GpuTemperature => ("GPU", "00", 0, Some(100.0)),
         Sensor::GpuLoad => ("GPU", "100", 0, Some(100.0)),
@@ -202,6 +221,8 @@ pub struct Layer {
     orientation: Rotation,
     /// Turned like the frames for the hardware.
     pixels: Option<RgbaImage>,
+    /// Where the picture is blurred, turned the same way.
+    acrylic: Option<GrayImage>,
     version: u64,
 }
 
@@ -242,12 +263,13 @@ impl Layer {
         }
         let mut pixels = RgbaImage::new(size.0, size.1);
         draw(&mut pixels, shape, &self.overlay, &readings);
-        self.pixels = Some(match orientation {
-            Rotation::R0 => pixels,
-            Rotation::R90 => image::imageops::rotate90(&pixels),
-            Rotation::R180 => image::imageops::rotate180(&pixels),
-            Rotation::R270 => image::imageops::rotate270(&pixels),
+        self.acrylic = (self.overlay.backing == Backing::Acrylic).then(|| {
+            let mask = GrayImage::from_fn(size.0, size.1, |x, y| {
+                Luma([(backed(&self.overlay, size, x, y) * 255.0) as u8])
+            });
+            turn(mask, orientation)
         });
+        self.pixels = Some(turn(pixels, orientation));
         (self.readings, self.size, self.orientation) = (readings, size, orientation);
         self.version += 1;
     }
@@ -259,6 +281,9 @@ impl Layer {
         if pixels.dimensions() != picture.dimensions() {
             return;
         }
+        if let Some(mask) = &self.acrylic {
+            blur(picture, mask);
+        }
         let layer = pixels.as_raw().as_chunks::<4>().0;
         for (target, source) in picture.as_chunks_mut::<3>().0.iter_mut().zip(layer) {
             let alpha = u32::from(source[3]);
@@ -269,6 +294,101 @@ impl Layer {
                 }
             }
         }
+    }
+}
+
+fn turn<P: image::Pixel + 'static>(
+    pixels: ImageBuffer<P, Vec<P::Subpixel>>,
+    orientation: Rotation,
+) -> ImageBuffer<P, Vec<P::Subpixel>> {
+    match orientation {
+        Rotation::R0 => pixels,
+        Rotation::R90 => image::imageops::rotate90(&pixels),
+        Rotation::R180 => image::imageops::rotate180(&pixels),
+        Rotation::R270 => image::imageops::rotate270(&pixels),
+    }
+}
+
+/// Blurs the masked part. Runs for every frame, so it averages blocks, smooths those,
+/// and enlarges the small result again.
+fn blur(picture: &mut RgbImage, mask: &GrayImage) {
+    const BLOCK: u32 = 8;
+    if mask.dimensions() != picture.dimensions() {
+        return;
+    }
+    let (width, height) = picture.dimensions();
+    let (columns, rows) = (width.div_ceil(BLOCK), height.div_ceil(BLOCK));
+    let (w, h) = (columns as usize, rows as usize);
+    let mut sums = vec![[0u32; 4]; w * h];
+    for (y, row) in picture.rows().enumerate() {
+        for (x, pixel) in row.enumerate() {
+            let sum = &mut sums[y / BLOCK as usize * w + x / BLOCK as usize];
+            for (s, v) in sum.iter_mut().zip(pixel.0) {
+                *s += u32::from(v);
+            }
+            sum[3] += 1;
+        }
+    }
+    // One more binary digit than a byte needs keeps slow gradients smooth.
+    let mut small: Vec<[u32; 3]> = sums
+        .iter()
+        .map(|[r, g, b, n]| [r * 16 / n, g * 16 / n, b * 16 / n])
+        .collect();
+    for _ in 0..2 {
+        let old = small.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let (left, right) = (x.saturating_sub(1), (x + 1).min(w - 1));
+                let (up, down) = (y.saturating_sub(1), (y + 1).min(h - 1));
+                small[y * w + x] = std::array::from_fn(|c| {
+                    let line =
+                        |y: usize| old[y * w + left][c] + old[y * w + x][c] + old[y * w + right][c];
+                    (line(up) + line(y) + line(down)) / 9
+                });
+            }
+        }
+    }
+    // For a pixel: the block before it, the one after it, and the part of the latter in
+    // sixteenths, counted between the middles of the blocks.
+    let between = |at: usize, count: usize| {
+        let half = BLOCK as usize / 2;
+        let position = (2 * at + 1).saturating_sub(2 * half);
+        let block = (position / (2 * BLOCK as usize)).min(count - 1);
+        let part = (position % (2 * BLOCK as usize)) as u32;
+        (block, (block + 1).min(count - 1), part)
+    };
+    let across: Vec<_> = (0..width as usize).map(|x| between(x, w)).collect();
+    let width = width as usize;
+    let lines = picture.as_mut().chunks_exact_mut(width * 3);
+    for (y, (line, cover)) in lines.zip(mask.as_raw().chunks_exact(width)).enumerate() {
+        let (up, down, below) = between(y, h);
+        for (x, pixel) in line.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let cover = u32::from(cover[x]);
+            if cover == 0 {
+                continue;
+            }
+            let (left, right, after) = across[x];
+            for (c, value) in pixel.iter_mut().enumerate() {
+                let mix = |row: usize| {
+                    small[row * w + left][c] * (16 - after) + small[row * w + right][c] * after
+                };
+                let smooth = (mix(up) * (16 - below) + mix(down) * below) / 4096;
+                *value = ((smooth * cover + u32::from(*value) * (255 - cover)) / 255) as u8;
+            }
+        }
+    }
+}
+
+/// How much of a pixel belongs to the background of a section: 0 to 1. A narrow gap
+/// between the sections shows the picture.
+fn backed(overlay: &Overlay, (width, height): (u32, u32), x: u32, y: u32) -> f32 {
+    const GAP: f32 = 2.0;
+    let (x, y) = (x as f32 + 0.5, y as f32 + 0.5);
+    let (index, distance) = overlay.layout.locate(x, y, width as f32, height as f32);
+    if overlay.used().any(|(used, ..)| used == index) {
+        (distance - GAP + 0.5).clamp(0.0, 1.0)
+    } else {
+        0.0
     }
 }
 
@@ -563,7 +683,18 @@ fn draw(canvas: &mut RgbaImage, shape: DisplayShape, overlay: &Overlay, readings
         .max(6.0)
         .min(largest);
 
-    divide(canvas, overlay.layout);
+    if overlay.backing == Backing::Clear {
+        divide(canvas, overlay.layout);
+    } else {
+        let size = canvas.dimensions();
+        let opacity = f32::from(overlay.backing_opacity.min(100)) / 100.0;
+        for y in 0..size.1 {
+            for x in 0..size.0 {
+                let cover = backed(overlay, size, x, y) * opacity;
+                put(canvas, x as i32, y as i32, overlay.backing_color, cover);
+            }
+        }
+    }
     for (((area, sensor, color), block), reading) in used.iter().zip(&blocks).zip(readings) {
         if let Some(middle) = area.place(block, size) {
             draw_block(
@@ -823,6 +954,7 @@ mod tests {
                 section(Sensor::MemoryUsed, [0, 0, 255]),
                 section(Sensor::CoolantTemperature, [255, 255, 0]),
             ],
+            ..Overlay::default()
         }
     }
 
@@ -910,6 +1042,48 @@ mod tests {
                 .any(|(x, y)| picture.get_pixel(x, y).0 == [255, 0, 0])
         };
         assert!(red(245..480) && !red(0..235));
+    }
+
+    #[test]
+    fn backgrounds_cover_their_sections_only() {
+        let sensors = Sensors::start().unwrap();
+        // Fine stripes, which turn grey when blurred.
+        let stripes = RgbImage::from_fn(480, 480, |x, _| Rgb([(x % 2 * 255) as u8; 3]));
+        let show = |backing, opacity| {
+            let mut layer = Layer::default();
+            let mut o = overlay(Layout::Rows2, Style::Number);
+            o.sections[0].sensor = None;
+            (o.backing, o.backing_color, o.backing_opacity) = (backing, [200, 0, 0], opacity);
+            layer.set(o);
+            layer.update(&sensors, (480, 480), DisplayShape::Circle, Rotation::R0);
+            let mut picture = stripes.clone();
+            layer.blend_onto(&mut picture);
+            assert_eq!(picture.get_pixel(101, 100).0, [255; 3], "{backing:?}");
+            picture.get_pixel(101, 460).0
+        };
+        assert_eq!(show(Backing::Clear, 100), [255; 3]);
+        assert_eq!(show(Backing::Color, 100), [200, 0, 0]);
+        assert_eq!(show(Backing::Color, 0), [255; 3]);
+        assert!(
+            show(Backing::Acrylic, 0)
+                .iter()
+                .all(|v| (125..=130).contains(v))
+        );
+        let mixed = show(Backing::Acrylic, 50);
+        assert!((160..=167).contains(&mixed[0]) && (61..=66).contains(&mixed[1]));
+    }
+
+    #[test]
+    fn blurring_keeps_even_areas() {
+        for (width, height) in [(480, 480), (480, 128), (130, 61), (3, 3)] {
+            let color = Rgb([255, 90, 7]);
+            let mut picture = RgbImage::from_pixel(width, height, color);
+            blur(
+                &mut picture,
+                &GrayImage::from_pixel(width, height, Luma([255])),
+            );
+            assert!(picture.pixels().all(|p| *p == color), "{width}x{height}");
+        }
     }
 
     /// Writes all arrangements to a folder, to look at them:
