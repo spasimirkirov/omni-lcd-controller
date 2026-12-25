@@ -9,8 +9,9 @@ Confidence labels:
 - **Third-party**: stated by another project; the number of sources is given.
 - **Hypothesis** / **Unknown**.
 
-> No **Hardware-tested** results exist yet. TTPal has not sent any report to
-> either LCD so far.
+> Hardware tests ran on one 233C (firmware reply `42`) and one 233D (firmware
+> reply `46`). A device reply does not prove that the picture is visible;
+> visual confirmation by the owner is still pending.
 
 ## Sources
 
@@ -74,7 +75,10 @@ Offsets exclude the report ID.
   uses 8 bits and wraps the index at 21. TTPal uses 16 bits and limits a frame
   to 255 packets (260,100 bytes). Frames above 21 packets will show whether the
   wrapping matters.
-- The device answers a frame with `08 81 00 ...`. Third-party (1).
+- The device answers a frame with `08 81 ...`. Hardware-tested: every frame got
+  exactly such a reply on both LCDs.
+- Hardware-tested: 233C delays the reply so that frames cannot be sent faster
+  than about one per 30 ms. TTPal uses the reply for pacing.
 - Not reading the replies locks up the device. Third-party (1).
 - The panel returns to its own screen after a few seconds without a frame.
   Third-party (1), 233D.
@@ -83,7 +87,8 @@ Offsets exclude the report ID.
 
 - Baseline, 4:4:4 chroma. Other subsampling corrupts the picture. Third-party
   (th-linux-lcd; two others also encode 4:4:4).
-- Maximum size: Unknown.
+- Maximum size: Unknown. Hardware-tested: 138 KB (233C) and 39 KB (233D) frames
+  are answered normally.
 
 ## Control commands (MI_00)
 
@@ -91,9 +96,9 @@ Layout: `CMD 01 00 80 ARG 00...`
 
 | Command | Meaning | Confidence | In TTPal |
 | --- | --- | --- | --- |
-| `85` | Serial query | Third-party (1) | yes |
-| `87` | Firmware query | Third-party (1) | yes |
-| `82` | Status. On 233C bytes 4-5 are the coolant temperature, LE, 0.01 °C | Third-party (2) | yes |
+| `85` | Serial query, ASCII from byte 4 | Hardware-tested | yes |
+| `87` | Firmware query, one byte at offset 4 | Hardware-tested reply, meaning third-party | yes |
+| `82` | Status. On 233C bytes 4-5 are the coolant temperature, LE, 0.01 °C. On 233D they are constant (`64 32`), meaning unknown | Hardware-tested, plausible values | yes |
 | `12` + 0..100 | Backlight, not kept across power cycles | Third-party (3) | yes |
 | `1B 08` | Stream mode. tt-display needs it, th-linux-lcd does not mention it | Third-party (1), conflicting | opt-in |
 | `81`, `84` | Vendor start-up queries, meaning unknown | Unknown | no |
@@ -108,16 +113,19 @@ forbidden opcodes out.
 - The only 264A devices on the test machine are the two LCDs. There is no
   Thermaltake fan controller such as `264A:232B` on USB. Verified.
 - So TT RGB PLUS has no known USB path to fan or pump speed here. Hypothesis:
-  the pump and fans are controlled by the motherboard. To be confirmed by
-  watching coolant temperature with TT RGB PLUS closed.
+  the pump and fans are controlled by the motherboard.
+- With TT RGB PLUS closed, the coolant reading stayed at 30.24-30.34 °C during
+  the light-load LCD tests. Behaviour under sustained CPU load is not tested.
 - TT RGB PLUS writes to the same interfaces. `ttpal-cli` refuses to send
   anything while it is running.
 
 ## Open questions
 
-1. Does 233D use exactly the same frame format on this unit?
-2. Is `1B 08` needed after TT RGB PLUS has been closed?
+1. Is every pattern visible and free of corruption, including frames above 21
+   packets?
+2. Is `1B 08` needed after a cold boot? Both LCDs answer frames without it
+   after TT RGB PLUS has been closed.
 3. Native orientation of both panels.
-4. Maximum JPEG size and stable frame rate.
+4. Maximum JPEG size.
 5. Does a reply mean "received", "decoded" or "displayed"?
 6. Behaviour after sleep/resume and reconnects.

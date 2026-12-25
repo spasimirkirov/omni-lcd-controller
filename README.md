@@ -4,16 +4,16 @@ Your hardware. Your pixels.
 
 A lightweight, open-source LCD controller for Thermaltake devices on Windows.
 
-**Status: early prototype.** Only a command-line tool exists, and sending
-pictures has not been tested on hardware yet. See
+**Status: early prototype.** Only a command-line tool exists. Both LCDs
+accept frames, but the visible result is not confirmed yet. See
 [docs/DEVELOPMENT_STATUS.md](docs/DEVELOPMENT_STATUS.md).
 
 ## Target devices
 
 | Device | USB ID | Status |
 | --- | --- | --- |
-| 2.1" round LCD, 480x480 | 264A:233C | Detected, display untested |
-| 3.9" LCD panel, 480x128 | 264A:233D | Detected, display untested |
+| 2.1" round LCD, 480x480 | 264A:233C | Accepts frames, visual check pending |
+| 3.9" LCD panel, 480x128 | 264A:233D | Accepts frames, visual check pending |
 
 ## Build
 
