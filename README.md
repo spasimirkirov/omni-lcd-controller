@@ -55,7 +55,8 @@ port unless you turn on the local API, which only this computer can reach.
 | 3.9" LCD panel (external) | 264A:233D | 480x128 | 30 FPS, 60 with simple pictures |
 
 Very detailed pictures are slower on the round display. Other Thermaltake
-displays are not supported yet.
+displays are not supported yet, and neither are those of other manufacturers. See
+[how to get your display supported](docs/ADD_A_DISPLAY.md).
 
 ## Install
 
@@ -145,8 +146,8 @@ same files on your computer; it needs Git Bash, Python and
 
 ## Contributing
 
-Issues and pull requests are welcome. Reports about other Thermaltake displays are
-especially useful; include the USB ID. Please do not send unknown commands to a
+Issues and pull requests are welcome. Reports about other displays are especially
+useful; [this guide](docs/ADD_A_DISPLAY.md) lists what to include. Please do not send unknown commands to a
 display to see what happens: some of them write to its flash memory. The known
 protocol is described in [the research notes](docs/research/thermaltake-lcd-protocol.md).
 

@@ -99,6 +99,49 @@ pub fn discover() -> HidResult<Vec<DiscoveredDevice>> {
     Ok(devices)
 }
 
+/// One HID interface of any manufacturer, for requests to support a new display.
+/// Leaves out serial numbers and paths, because people publish this.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SurveyEntry {
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub interface: i32,
+    pub usage_page: u16,
+    pub usage: u16,
+    pub manufacturer: String,
+    pub product: String,
+    /// Input, output and feature report lengths.
+    pub reports: Option<(u16, u16, u16)>,
+}
+
+/// Lists interfaces with a manufacturer's own protocol. Keyboards, mice and game
+/// controllers use standard ones and are left out. Sends nothing.
+pub fn survey() -> HidResult<Vec<SurveyEntry>> {
+    const VENDOR_DEFINED: u16 = 0xFF00;
+    let mut entries: Vec<_> = with_hid_api(|api| {
+        api.reset_devices()?;
+        api.add_devices(0, 0)?;
+        let own = api
+            .device_list()
+            .filter(|d| d.usage_page() >= VENDOR_DEFINED);
+        Ok(own
+            .map(|d| SurveyEntry {
+                vendor_id: d.vendor_id(),
+                product_id: d.product_id(),
+                interface: d.interface_number(),
+                usage_page: d.usage_page(),
+                usage: d.usage(),
+                manufacturer: d.manufacturer_string().unwrap_or_default().trim().into(),
+                product: d.product_string().unwrap_or_default().trim().into(),
+                reports: report_lengths(d.path()).map(|r| (r.input, r.output, r.feature)),
+            })
+            .collect())
+    })?;
+    entries.sort();
+    entries.dedup();
+    Ok(entries)
+}
+
 /// `USB\VID_264A&PID_233C\SERIAL` -> `233c-serial`. Windows guarantees that the
 /// last part is unique; it is derived from the port when there is no serial.
 fn device_id(product_id: u16, usb_instance: &str) -> String {

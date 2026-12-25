@@ -1,0 +1,66 @@
+name: Request a display
+description: Ask for support of a display that does not work yet
+title: "Display: "
+labels: [display]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please follow [the guide](../blob/main/docs/ADD_A_DISPLAY.md) first. This issue can be read by others: leave out serial numbers and personal data.
+  - type: input
+    id: product
+    attributes:
+      label: Product and exact model
+      description: Name of the cooler, case or display, with a link to the product page.
+    validations:
+      required: true
+  - type: input
+    id: usb
+    attributes:
+      label: USB ID
+      placeholder: "264A:233C"
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Output of the command
+      description: The part about the display from `ttpal-cli.exe report`, or from the second command in the guide.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: screen
+    attributes:
+      label: Resolution and shape
+      placeholder: "480x480, round"
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: Official program
+      description: Name, version, and what it can do with the display (pictures, GIF, brightness, rotation).
+    validations:
+      required: true
+  - type: textarea
+    id: links
+    attributes:
+      label: Open-source projects or documents about this display
+      description: Links, if you know any. Do not attach files of the official program or firmware.
+  - type: dropdown
+    id: testing
+    attributes:
+      label: Can you test new versions on your display?
+      options: ["Yes", "No"]
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I removed serial numbers and personal data.
+          required: true
+        - label: I did not send unknown commands to the display.
+          required: true

@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use ttpal::benchmark::{self, Report, percentile};
-use ttpal::devices::discovery::{DiscoveredDevice, discover};
+use ttpal::devices::discovery::{DiscoveredDevice, discover, survey};
 use ttpal::devices::thermaltake::ThermaltakeLcd;
 use ttpal::devices::thermaltake::protocol::{Command, coolant_temperature};
 use ttpal::devices::{DisplayDriver, EncodedFrame};
@@ -33,6 +33,9 @@ struct Cli {
 enum Cmd {
     /// List LCDs and their HID interfaces (sends nothing to the devices)
     Devices,
+    /// Describe USB devices of all manufacturers, to request support for a display
+    /// (sends nothing to the devices and shows no serial numbers)
+    Report,
     /// Send read-only queries: serial, firmware and status
     Inspect {
         #[command(flatten)]
@@ -227,6 +230,7 @@ fn main() -> Result<()> {
 
     match cli.command {
         Cmd::Devices => list_devices(),
+        Cmd::Report => report(),
         Cmd::Inspect { target } => {
             for (id, lcd) in connect(&target)? {
                 inspect(&id, &lcd);
@@ -354,6 +358,37 @@ fn play(
     } else {
         Err(anyhow!(errors.join("\n")))
     }
+}
+
+fn report() -> Result<()> {
+    println!(
+        "Report for a display request, ttpal-cli {}",
+        env!("CARGO_PKG_VERSION")
+    );
+    let entries = survey()?;
+    let mut last = None;
+    for e in &entries {
+        let device = (e.vendor_id, e.product_id);
+        if last.replace(device) != Some(device) {
+            println!(
+                "\n{:04X}:{:04X}  {} / {}",
+                e.vendor_id, e.product_id, e.manufacturer, e.product
+            );
+        }
+        let reports = e
+            .reports
+            .map_or("unknown".into(), |(input, output, feature)| {
+                format!("input {input} B, output {output} B, feature {feature} B")
+            });
+        println!(
+            "  interface {}, usage {:04X}:{:04X}, {reports}",
+            e.interface, e.usage_page, e.usage
+        );
+    }
+    if entries.is_empty() {
+        println!("\nNo HID device with its own protocol was found.");
+    }
+    Ok(())
 }
 
 fn list_devices() -> Result<()> {
