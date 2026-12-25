@@ -29,6 +29,7 @@ Tests performed (2026-12-25):
 - 60 s at 30 FPS on both LCDs: no failed or dropped simple frames, 7.1 MB working
   set, 0.55% machine CPU. See [the results](benchmarks/initial-hardware-results.md).
 
+- Panel alone: 60 s at 60 FPS with simple frames, 3600 of 3600 answered.
 - The owner watched the test loop on both LCDs and approved it, without itemised
   notes on orientation, colours or large frames.
 

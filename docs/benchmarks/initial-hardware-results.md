@@ -38,13 +38,22 @@ frame rate of the round LCD.
 | Simple | 8.80% | 0.550% | 7.1 MB |
 | Complex | 12.36% | 0.772% | 6.8 MB |
 
+## Each LCD alone
+
+| LCD | Frames | Target | Duration | FPS | Replies | Failed | Dropped | CPU, one core |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 233D | Simple | 60 FPS | 60 s | 60.00 | 3600 | 0 | 0 | 3.28% |
+| 233C | Complex | 30 FPS | 15 s | 22.80 | 343 | 0 | 108 | 10.34% |
+
+The round LCD is just as fast alone (22.80 FPS) as with both streaming (22.79 FPS), so
+the limit is the LCD's own transfer rate, not the shared USB bus.
+
 For comparison, TT RGB PLUS used 578 MB and about 18% of one core (5 s sample)
 while playing GIFs with overlays. The workloads differ, so this is only an
 indication.
 
 ## Limitations
 
-- The sweep steps were 5 s, not 60 s. 60 FPS on the panel needs a 60 s run
-  before it is claimed as supported.
-- Neither LCD was benchmarked alone.
+- The sweep steps were 5 s, not 60 s. The 60 s run of the panel at 60 FPS used
+  simple frames only.
 - The owner approved the visible result; there is no camera-based measurement.
