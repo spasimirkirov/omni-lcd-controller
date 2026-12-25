@@ -580,7 +580,7 @@ addEventListener("drop", (e) => {
 // ---- Dashboard ----
 
 const HISTORY = 60; // seconds
-const history = {}; // the last values by sensor: [time, value]
+const samples = {}; // the last values by sensor: [time, value]
 let recorded = 0;
 
 function record() {
@@ -588,7 +588,7 @@ function record() {
   if (!state.sensors || now - recorded < 900) return;
   recorded = now;
   for (const [name, value] of state.sensors.values) {
-    const values = (history[name] ??= []);
+    const values = (samples[name] ??= []);
     if (value != null) values.push([now, value]);
     while (values.length && now - values[0][0] > HISTORY * 1000) values.shift();
   }
@@ -624,13 +624,13 @@ function tile(name, max) {
     h("div", { class: "value" }, number, unit, total), h("div", { class: "meter" }, fill), h("div", { class: "plot" }, chart, tip));
   const update = () => {
     const value = state.sensors?.values.find(([key]) => key === name)?.[1];
-    const end = max?.() ?? sensor.max ?? Math.max(100, ...(history[name] ?? []).map(([, v]) => v));
+    const end = max?.() ?? sensor.max ?? Math.max(100, ...(samples[name] ?? []).map(([, v]) => v));
     number.textContent = value == null ? "N/A" : format(value);
     unit.textContent = value == null ? "" : sensor.unit;
     total.textContent = max?.() && value != null ? ` of ${Math.round(max())} GB` : "";
     fill.style.width = `${Math.min(100, (value ?? 0) / end * 100)}%`;
     const now = performance.now();
-    points = (history[name] ?? []).map(([at, v]) => [240 - (now - at) / HISTORY / 1000 * 240, 38 - Math.min(1, v / end) * 36, v, at]);
+    points = (samples[name] ?? []).map(([at, v]) => [240 - (now - at) / HISTORY / 1000 * 240, 38 - Math.min(1, v / end) * 36, v, at]);
     // Nothing is recorded while the page is hidden; such gaps stay empty.
     const runs = [];
     points.forEach((point, i) => {
