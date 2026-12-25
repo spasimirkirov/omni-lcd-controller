@@ -1,17 +1,20 @@
-//! TTPal desktop application.
+//! TTPal desktop application: a tray icon, the display workers and a control
+//! panel served to the local browser.
 #![windows_subsystem = "windows"]
 
 mod app;
 
-use std::sync::mpsc::Receiver;
+use std::sync::Arc;
 
+use app::library::Library;
+use app::panel::Panel;
 use app::shell::{self, Event, Instance, Shell};
-use app::{logging, tray, ui};
+use app::{logging, tray};
 use ttpal::config;
 use ttpal::controller::Controller;
 
 fn main() {
-    // A second start only brings the first instance to the front.
+    // A second start only opens the panel of the first instance.
     let Some(instance) = Instance::acquire() else {
         return;
     };
@@ -20,11 +23,7 @@ fn main() {
     log::info!("TTPal {} started", env!("CARGO_PKG_VERSION"));
     if let Err(e) = run(instance, &directory) {
         log::error!("{e:#}");
-        rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Error)
-            .set_title("TTPal")
-            .set_description(format!("{e:#}"))
-            .show();
+        shell::error_box(&format!("{e:#}"));
     }
     log::info!("TTPal stopped");
 }
@@ -32,48 +31,31 @@ fn main() {
 fn run(instance: Instance, directory: &std::path::Path) -> anyhow::Result<()> {
     let (shell, events) = Shell::new();
     instance.notify(shell.clone())?;
-    let controller = Controller::start(directory.join("config.json"))?;
+    // Declared before the panel, so it outlives the panel and finishes last.
+    let controller = Arc::new(Controller::start(directory.join("config.json"))?);
     let settings = controller.settings();
     log::set_max_level(settings.log_level);
+    let library = Library::new(directory.join("media"))?;
+    let panel = Panel::start(controller.clone(), library, &directory.join("panel-token"))?;
     let _tray = tray::create(&shell)?;
 
-    let mut state = ui::UiState::default();
-    let minimized = std::env::args().any(|a| a == shell::MINIMIZED_ARG);
-    let mut visible = !(minimized || settings.start_minimized);
-    loop {
-        if visible {
-            // Closing the window also frees its GPU resources; playback goes on.
-            ui::show(&controller, &shell, &events, &mut state)?;
-            if state.exit {
-                return Ok(());
-            }
-        }
-        match wait_in_tray(&controller, &events, &mut state) {
-            Event::Exit => return Ok(()),
-            _ => visible = true,
-        }
+    let background = std::env::args().any(|a| a == shell::BACKGROUND_ARG);
+    if settings.open_panel && !background {
+        shell::open_url(&panel.url(""));
     }
-}
-
-/// Runs without a window until one is needed.
-fn wait_in_tray(
-    controller: &Controller,
-    events: &Receiver<Event>,
-    state: &mut ui::UiState,
-) -> Event {
     loop {
         while let Ok(event) = events.try_recv() {
             match event {
-                Event::Exit | Event::Open => return event,
-                Event::Settings => {
-                    state.open_settings();
-                    return event;
-                }
-                other => shell::handle(other, controller),
+                Event::Open => shell::open_url(&panel.url("")),
+                Event::Settings => shell::open_url(&panel.url("settings")),
+                Event::PauseAll => controller.set_all_paused(true),
+                Event::ResumeAll => controller.set_all_paused(false),
+                Event::RestoreAll => controller.restore_all(),
+                Event::Exit => return Ok(()),
             }
         }
         if !shell::pump_message() {
-            return Event::Exit;
+            return Ok(());
         }
     }
 }

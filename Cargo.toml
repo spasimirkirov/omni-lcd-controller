@@ -21,20 +21,22 @@ path = "src/bin/ttpal-cli.rs"
 [dependencies]
 ab_glyph = "0.2.33"
 anyhow = "1.0.105"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "ws"] }
 clap = { version = "4.6.10", features = ["derive"] }
 ctrlc = "3.5.4"
-eframe = { version = "0.38.1", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+getrandom = "0.4.4"
 hidapi = "2.6.7"
+http-body-util = "0.1.5"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
 jpeg-encoder = "0.7.1"
 log = { version = "0.4", features = ["serde", "std"] }
-rfd = "0.18"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2.0.24"
+tokio = { version = "1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
 tray-icon = "0.29"
 windows-registry = "0.101"
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_System_LibraryLoader"] }
+windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_System_Diagnostics_ToolHelp", "Win32_Security", "Win32_UI_WindowsAndMessaging", "Win32_UI_Shell"] }
 
 [dev-dependencies]
 gif = "0.14"

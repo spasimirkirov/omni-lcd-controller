@@ -13,7 +13,7 @@ pub fn create(shell: &Shell) -> anyhow::Result<TrayIcon> {
     let menu = Menu::new();
     let mut events = Vec::new();
     for (index, (text, event)) in [
-        ("Open TTPal", Event::Open),
+        ("Open control panel", Event::Open),
         ("Pause all displays", Event::PauseAll),
         ("Resume all displays", Event::ResumeAll),
         ("Restore profiles", Event::RestoreAll),

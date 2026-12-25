@@ -1,20 +1,18 @@
-//! Single instance handling and events that work with and without a window.
+//! Single instance handling, events and small Windows helpers.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
 
-use eframe::egui;
-use ttpal::controller::Controller;
 use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE, WAIT_OBJECT_0};
 use windows_sys::Win32::System::Threading::{
     CreateEventW, GetCurrentThreadId, INFINITE, SetEvent, WaitForSingleObject,
 };
+use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, GetMessageW, MSG, PostThreadMessageW,
-    TranslateMessage, WM_APP,
+    ASFW_ANY, AllowSetForegroundWindow, DispatchMessageW, GetMessageW, MB_ICONERROR, MSG,
+    MessageBoxW, PostThreadMessageW, SW_SHOWNORMAL, TranslateMessage, WM_APP,
 };
 
-pub const MINIMIZED_ARG: &str = "--minimized";
+pub const BACKGROUND_ARG: &str = "--background";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -26,51 +24,66 @@ pub enum Event {
     Exit,
 }
 
-/// Events that do not involve the window.
-pub fn handle(event: Event, controller: &Controller) {
-    match event {
-        Event::PauseAll => controller.set_all_paused(true),
-        Event::ResumeAll => controller.set_all_paused(false),
-        Event::RestoreAll => controller.restore_all(),
-        Event::Open | Event::Settings | Event::Exit => {}
-    }
-}
-
-/// Delivers events to the main thread, whichever loop it is running.
+/// Delivers events to the main thread, which waits for window messages.
 #[derive(Clone)]
 pub struct Shell {
     sender: Sender<Event>,
     main_thread: u32,
-    window: Arc<Mutex<Option<egui::Context>>>,
 }
 
 impl Shell {
     /// Must be called on the main thread.
     pub fn new() -> (Self, Receiver<Event>) {
         let (sender, events) = channel();
+        // SAFETY: no preconditions.
+        let main_thread = unsafe { GetCurrentThreadId() };
         let shell = Self {
             sender,
-            // SAFETY: no preconditions.
-            main_thread: unsafe { GetCurrentThreadId() },
-            window: Arc::default(),
+            main_thread,
         };
         (shell, events)
     }
 
     pub fn send(&self, event: Event) {
         let _ = self.sender.send(event);
-        let window = self.window.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(window) = &*window {
-            window.request_repaint();
-        }
-        // Also covers a window that is just closing.
         // SAFETY: a thread message without pointers.
         unsafe { PostThreadMessageW(self.main_thread, WM_APP, 0, 0) };
     }
+}
 
-    pub fn set_window(&self, window: Option<egui::Context>) {
-        *self.window.lock().unwrap_or_else(PoisonError::into_inner) = window;
+/// Opens an address in the default browser.
+pub fn open_url(url: &str) {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (verb, url) = (wide("open"), wide(url));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    let result = unsafe {
+        ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            url.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // Values up to 32 are error codes.
+    if result as usize <= 32 {
+        log::error!("cannot open the browser: code {}", result as usize);
     }
+}
+
+pub fn error_box(text: &str) {
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide("TTPal"));
+    // SAFETY: both strings are NUL-terminated and outlive the call.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            title.as_ptr(),
+            MB_ICONERROR,
+        )
+    };
 }
 
 /// Handles one window message; blocks until there is one. Returns `false` when
@@ -96,7 +109,7 @@ pub struct Instance(HANDLE);
 unsafe impl Send for Instance {}
 
 impl Instance {
-    /// Returns `None` after asking the running instance to open its window.
+    /// Returns `None` after asking the running instance to open the panel.
     pub fn acquire() -> Option<Self> {
         let name: Vec<u16> = "Local\\TTPal.Open\0".encode_utf16().collect();
         // SAFETY: `name` is NUL-terminated; default security is fine.

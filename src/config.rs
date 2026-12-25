@@ -16,9 +16,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    pub start_minimized: bool,
-    pub minimize_to_tray: bool,
-    pub close_to_tray: bool,
+    /// Open the control panel when TTPal is started by hand.
+    pub open_panel: bool,
     pub auto_reconnect: bool,
     /// Used for displays that have no profile yet.
     pub default_fps: u32,
@@ -30,9 +29,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            start_minimized: false,
-            minimize_to_tray: false,
-            close_to_tray: true,
+            open_panel: true,
             auto_reconnect: true,
             default_fps: 30,
             cache_mb: 16,
@@ -244,7 +241,7 @@ mod tests {
         let text = r#"{"schema_version": 1, "settings": {"cache_mb": 4}, "devices": {"a": {}}}"#;
         let config: Config = serde_json::from_str(text).unwrap();
         assert_eq!(config.settings.cache_mb, 4);
-        assert!(config.settings.close_to_tray);
+        assert!(config.settings.open_panel);
         assert_eq!(config.devices["a"], DeviceConfig::default());
     }
 

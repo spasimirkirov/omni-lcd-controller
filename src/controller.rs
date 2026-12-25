@@ -83,14 +83,13 @@ impl Controller {
 
     pub fn devices(&self) -> Vec<DeviceView> {
         let state = lock(&self.state);
-        let view = |d: &Device| DeviceView {
-            id: d.info.id.clone(),
-            name: d.name,
-            capabilities: d.capabilities,
-            status: d.player.as_ref().map(Player::status).unwrap_or_default(),
-            config: state.device_config(&d.info.id),
-        };
-        state.devices.iter().map(view).collect()
+        state.devices.iter().map(|d| state.view(d)).collect()
+    }
+
+    pub fn device(&self, id: &str) -> Option<DeviceView> {
+        let state = lock(&self.state);
+        let device = state.devices.iter().find(|d| d.info.id == id)?;
+        Some(state.view(device))
     }
 
     pub fn vendor_running(&self) -> bool {
@@ -176,6 +175,17 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
 }
 
 impl State {
+    fn view(&self, device: &Device) -> DeviceView {
+        let player = device.player.as_ref();
+        DeviceView {
+            id: device.info.id.clone(),
+            name: device.name,
+            capabilities: device.capabilities,
+            status: player.map(Player::status).unwrap_or_default(),
+            config: self.device_config(&device.info.id),
+        }
+    }
+
     fn device_config(&self, id: &str) -> DeviceConfig {
         let saved = self.config.devices.get(id).cloned();
         saved.unwrap_or_else(|| DeviceConfig {

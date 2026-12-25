@@ -1,7 +1,9 @@
 pub mod autostart;
 pub mod icon;
+pub mod library;
 pub mod logging;
+pub mod panel;
 pub mod preview;
+pub mod report;
 pub mod shell;
 pub mod tray;
-pub mod ui;
