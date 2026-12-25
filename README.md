@@ -36,10 +36,13 @@ more, but only while it is open. Without sensor values TTPal needs less: see
 - **Text and sensors** over the picture, with free position, size, color, outline,
   shadow and background.
 - **Upside down or sideways displays**: tell TTPal how each one is mounted.
+- **Live pictures from other programs**, for example a Three.js scene on the CPU
+  cooler, through a [local API](docs/API.md). Off until you turn it on.
 - **Stays out of the way**: an icon next to the clock, optional start with Windows,
   automatic reconnection.
 
-TTPal has its own window, opens no network ports, and sends nothing to the internet.
+TTPal has its own window and sends nothing to the internet. It opens no network
+port unless you turn on the local API, which only this computer can reach.
 
 ## Supported displays
 
@@ -77,6 +80,7 @@ delete the program and the folder.
 | Displays | USB HID through `hidapi` and the standard Windows driver |
 | Pictures | `image`, `jpeg-encoder`, `ab_glyph` |
 | Window | [Tauri 2](https://tauri.app) with plain HTML, CSS and JavaScript |
+| Local API | `axum`, only running while it is turned on |
 | Sensors | Windows functions, NVIDIA NVML, and the coolant sensor of the round display |
 
 ## Build

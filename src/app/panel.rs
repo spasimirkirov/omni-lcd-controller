@@ -9,7 +9,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tauri::State;
 use tauri::ipc::{InvokeBody, Request, Response};
-use ttpal::config::{DeviceConfig, Settings};
+use ttpal::config::{App, DeviceConfig, Settings};
 use ttpal::controller::Controller;
 use ttpal::devices::{DisplayCapabilities, DisplayShape, EncodedFrame};
 use ttpal::media::transform::Rotation;
@@ -17,6 +17,7 @@ use ttpal::media::{MediaReader, RenderOptions};
 use ttpal::sensors::Sensor;
 use ttpal::system;
 
+use super::api::{self, Server};
 use super::library::{self, Library};
 use super::preview::Preview;
 use super::{autostart, report, shell};
@@ -27,6 +28,7 @@ pub struct Panel {
     controller: Arc<Controller>,
     library: Library,
     session: Mutex<Session>,
+    server: Mutex<Option<Server>>,
 }
 
 /// What the open window shows.
@@ -46,7 +48,30 @@ impl Panel {
             controller,
             library,
             session: Mutex::default(),
+            server: Mutex::default(),
         }
+    }
+
+    /// Starts or stops the API for other programs, as the settings say.
+    pub fn update_server(&self) -> Result<(), String> {
+        let mut server = self.server.lock().unwrap_or_else(PoisonError::into_inner);
+        // Dropped first, so the port is free again.
+        *server = None;
+        let api = self.controller.api();
+        if api.enabled {
+            let directory = ttpal::config::data_dir().join("guest");
+            *server = Some(Server::start(
+                self.controller.clone(),
+                api.port,
+                &directory,
+            )?);
+        }
+        Ok(())
+    }
+
+    /// Must be called before the program ends.
+    pub fn stop_server(&self) {
+        *self.server.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
     /// Ends the preview and the sensor readings when the window is closed.
@@ -118,6 +143,61 @@ pub fn add_media(panel: State<'_, Panel>, request: Request<'_>) -> Result<String
     stored
 }
 
+#[derive(Debug, Deserialize)]
+pub struct NewApp {
+    name: String,
+    origin: Option<String>,
+    devices: Vec<String>,
+    max_priority: u8,
+}
+
+/// Gives a program access and returns its token, which is not stored.
+#[tauri::command(async)]
+pub fn add_app(panel: State<'_, Panel>, app: NewApp) -> Result<String, String> {
+    const MAX_APPS: usize = 32;
+    let name: String = app.name.trim().chars().take(60).collect();
+    if name.is_empty() {
+        return Err("Enter a name for the program.".into());
+    }
+    if app.devices.is_empty() {
+        return Err("Choose at least one display.".into());
+    }
+    let origin = app.origin.as_deref().map(str::trim).unwrap_or_default();
+    let origin = match origin {
+        "" => None,
+        address => Some(page_origin(address).ok_or(
+            "Enter the address of the web page like http://localhost:5173, or leave it empty.",
+        )?),
+    };
+    let token = api::random(32)?;
+    let entry = App {
+        id: api::random(8)?,
+        name,
+        token_hash: api::hash(&token),
+        origin,
+        devices: app.devices,
+        max_priority: app.max_priority.min(100),
+    };
+    let mut added = false;
+    panel.controller.update_api(|api| {
+        added = api.apps.len() < MAX_APPS;
+        if added {
+            api.apps.push(entry);
+        }
+    });
+    match added {
+        true => Ok(token),
+        false => Err("There are too many programs. Remove one first.".into()),
+    }
+}
+
+/// `http://LOCALHOST:5173/page` -> `http://localhost:5173`, as browsers send it.
+fn page_origin(address: &str) -> Option<String> {
+    let url = tauri::Url::parse(address).ok()?;
+    let web = matches!(url.scheme(), "http" | "https") && url.host_str().is_some();
+    web.then(|| url.origin().ascii_serialization())
+}
+
 fn percent_decode(text: &str) -> Option<String> {
     let mut out = Vec::with_capacity(text.len());
     let mut bytes = text.bytes();
@@ -133,7 +213,7 @@ fn percent_decode(text: &str) -> Option<String> {
     String::from_utf8(out).ok()
 }
 
-fn check_media(path: &Path) -> Result<(), String> {
+pub fn check_media(path: &Path) -> Result<(), String> {
     let small = DisplayCapabilities {
         width: 16,
         height: 16,
@@ -188,6 +268,13 @@ pub enum Command {
     Rescan,
     OpenLink {
         link: Link,
+    },
+    Api {
+        enabled: bool,
+        port: u16,
+    },
+    RemoveApp {
+        id: String,
     },
 }
 
@@ -278,6 +365,16 @@ impl Panel {
             }
             Command::DismissNotice => controller.set_notice(None),
             Command::Rescan => controller.rescan(),
+            Command::Api { enabled, port } => {
+                if port < 1024 {
+                    return Err("Use a port from 1024 to 65535.".into());
+                }
+                controller.update_api(|api| (api.enabled, api.port) = (enabled, port));
+                self.update_server()?;
+            }
+            Command::RemoveApp { id } => {
+                controller.update_api(|api| api.apps.retain(|a| a.id != id));
+            }
             Command::OpenLink { link } => {
                 if !shell::open_url(link.address()) {
                     return Err(format!("Cannot open {}", link.address()));
@@ -326,6 +423,7 @@ impl Panel {
                     "skipped": s.skipped,
                     "errors": errors,
                     "config": config,
+                    "guest": d.guest,
                 })
             })
             .collect();
@@ -344,9 +442,18 @@ impl Panel {
                 "hardware": sensors.hardware(),
             })
         });
+        let api = controller.api();
+        let apps = api.apps.iter().map(|a| {
+            json!({"id": a.id, "name": a.name, "origin": a.origin, "devices": a.devices, "max_priority": a.max_priority})
+        });
         json!({
-            "type": "state",
             "sensors": sensors,
+            "api": {
+                "enabled": api.enabled,
+                "port": api.port,
+                "running": self.server.lock().unwrap_or_else(PoisonError::into_inner).is_some(),
+                "apps": apps.collect::<Vec<_>>(),
+            },
             "version": env!("CARGO_PKG_VERSION"),
             "vendor_running": controller.vendor_running(),
             "notice": controller.notice(),
@@ -423,6 +530,28 @@ mod tests {
     }
 
     #[test]
+    fn page_addresses_become_origins() {
+        let origin = |a| page_origin(a);
+        assert_eq!(
+            origin("http://LocalHost:5173/a?b").unwrap(),
+            "http://localhost:5173"
+        );
+        assert_eq!(
+            origin("https://example.com:443").unwrap(),
+            "https://example.com"
+        );
+        for bad in [
+            "localhost:5173",
+            "file:///c:/a.html",
+            "null",
+            "*",
+            "http://",
+        ] {
+            assert!(origin(bad).is_none(), "{bad}");
+        }
+    }
+
+    #[test]
     fn commands_match_the_page() {
         for text in [
             r#"{"cmd":"watch","devices":["a"],"sensors":true}"#,
@@ -432,6 +561,8 @@ mod tests {
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,
             r#"{"cmd":"delete_media","name":"a.gif"}"#,
             r#"{"cmd":"rescan"}"#,
+            r#"{"cmd":"api","enabled":true,"port":47632}"#,
+            r#"{"cmd":"remove_app","id":"a"}"#,
             r#"{"cmd":"open_link","link":"donate"}"#,
             r#"{"cmd":"open_link","link":"source"}"#,
         ] {

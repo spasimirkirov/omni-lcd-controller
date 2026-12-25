@@ -12,7 +12,7 @@ use app::library::Library;
 use app::panel::{self, Panel};
 use app::shell::{self, Instance};
 use app::{logging, tray, window};
-use tauri::RunEvent;
+use tauri::{Manager, RunEvent};
 use ttpal::config;
 use ttpal::controller::Controller;
 
@@ -58,11 +58,16 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             panel::diagnostics,
             panel::media,
             panel::add_media,
+            panel::add_app,
         ])
         .setup(move |app| {
             let handle = app.handle();
             let (opened, exited) = (handle.clone(), handle.clone());
             instance.notify(move || window::open(&opened, None), move || exited.exit(0))?;
+            if let Err(e) = handle.state::<Panel>().update_server() {
+                log::error!("{e}");
+                for_tray.set_notice(Some(e));
+            }
             tray::create(handle, for_tray)?;
             if settings.open_panel && !background {
                 window::open(handle, None);
@@ -70,7 +75,10 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             Ok(())
         })
         .build(tauri::generate_context!())?;
-    app.run_return(|_, event| {
+    app.run_return(|app, event| {
+        if matches!(event, RunEvent::Exit) {
+            app.state::<Panel>().stop_server();
+        }
         // Closing the window leaves TTPal running next to the clock.
         if let RunEvent::ExitRequested {
             code: None, api, ..

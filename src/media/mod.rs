@@ -3,7 +3,7 @@
 pub mod transform;
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -16,7 +16,7 @@ use image::{
 
 use crate::devices::{DisplayCapabilities, EncodedFrame};
 use crate::encoder;
-use transform::{Rotation, Transform};
+use transform::{Rotation, Scaling, Transform};
 
 /// Default limit for the encoded frames kept in memory per display.
 pub const DEFAULT_CACHE_BYTES: usize = 16 * 1024 * 1024;
@@ -237,6 +237,36 @@ pub fn encode_within(
         }
         quality = quality.saturating_sub(10).max(10);
     }
+}
+
+/// Turns one picture from another program into a frame. It is always decoded and
+/// encoded again, so damaged data never reaches the hardware.
+pub fn encode_picture(
+    bytes: &[u8],
+    orientation: Rotation,
+    caps: DisplayCapabilities,
+) -> Result<EncodedFrame, MediaError> {
+    const MAX_SIDE: u32 = 4096;
+    let mut reader = ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    if !matches!(
+        reader.format(),
+        Some(ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)
+    ) {
+        return Err(MediaError::Unsupported);
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_SIDE);
+    limits.max_image_height = Some(MAX_SIDE);
+    limits.max_alloc = Some(MAX_DECODER_BYTES);
+    reader.limits(limits);
+    let picture = reader.decode()?.into_rgba8();
+    let (width, height) = caps.visible_size(orientation);
+    let transform = Transform {
+        scaling: Scaling::Fill,
+        ..Transform::default()
+    };
+    let canvas = orientation.apply(transform.apply(&picture, width, height));
+    encode_within(&canvas, 85, caps.max_frame_bytes)
 }
 
 enum Source {

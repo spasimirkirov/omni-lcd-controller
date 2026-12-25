@@ -66,7 +66,7 @@ simulated display.
 - Tray icon, single instance, start with Windows, settings with atomic writes and
   a schema version, USB arrival notifications, reconnection, log rotation.
 - Tauri 2 window at the owner's request, instead of egui from the specification.
-  The page calls the program directly; there is no server and no open port. The
+  The page calls the program directly, without a server. The
   egui window and a version for the browser are in the history.
 - The window only exists while it is open. Closing it ends all WebView2 processes;
   while it is open they take several hundred MB.
@@ -77,7 +77,8 @@ simulated display.
 Checked in the window: adding files, refusing broken ones, preview, texts, export,
 all pages, closing and reopening, refusing to open other sites. Checked with the
 same page in Chrome and both LCDs: cropping, dragging texts, applying, restoring
-after a restart. Applying from the Tauri window is not checked on hardware yet.
+after a restart. Applying, pausing
+and restoring from the Tauri window were checked on both LCDs too.
 
 Not tested: start with Windows, unplugging a display, sleep and resume.
 
@@ -89,6 +90,32 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 - CPU temperature is left out: it needs a kernel driver.
 - 30 s with both LCDs, a GIF and texts on each, panel closed: 10.9% of one core,
   59.9 MB working set. This is over the 50 MB target.
+
+## Milestone 5 - Local API: usable
+
+- `src/leases.rs`, `src/app/api.rs`, described in [API.md](API.md): HTTP and
+  WebSocket on 127.0.0.1, off by default, one token per program, chosen displays,
+  leases with priorities. Any action of the user ends a lease.
+- Tokens are stored as SHA-256 only. Web pages need an address set by the user;
+  other origins and host names are refused.
+- Examples in JavaScript (Three.js, live) and Python.
+
+Checked on both LCDs (2026-12-25) with the release build:
+
+- Refused as intended: no or wrong token, foreign page, token of another page,
+  display without permission, second program, wrong lease, broken and oversized
+  pictures, too many requests.
+- The profile returned after release, expiry, a lost stream, *Play* in the window
+  and removed access. TTPal exits normally during a stream.
+- Three.js in Chrome to the round LCD: 30 FPS sent for 20 s with the page in the
+  background. With a GIF on the panel and the window open: 13.8% of one core, 75 MB.
+  With very detailed pictures: 25.3%.
+
+Differences from the specification: `/status` and `/capabilities` are part of
+`GET /devices/{id}`; the format and size of a stream are not negotiated, because
+every picture is decoded and encoded again for safety; `restore_previous` is always
+on. Priorities per program are stored but not adjustable in the window. Idle
+connections are not limited. Long streams are not tested.
 
 ## Installer: usable
 
@@ -111,8 +138,7 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 
 ## Next
 
-- Milestone 5: local API for other programs, for example live rendering.
-- Milestone 6: long-running tests and lower memory use with sensors.
+- Milestone 6: long-running tests, and lower processor and memory use with sensors.
 
 ## Decisions
 
@@ -129,5 +155,4 @@ Not tested: start with Windows, unplugging a display, sleep and resume.
 
 ## Needs owner approval or input
 
-- Commit email address before the repository becomes public.
-- Ko-fi username and GitHub repository URL.
+- Making the repository public, and code signing after that.

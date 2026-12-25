@@ -103,11 +103,48 @@ pub struct DeviceConfig {
     pub profile: Profile,
 }
 
+/// Access for other programs on this computer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Api {
+    pub enabled: bool,
+    pub port: u16,
+    pub apps: Vec<App>,
+}
+
+impl Default for Api {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 47632,
+            apps: Vec::new(),
+        }
+    }
+}
+
+/// A program the user allowed to control displays.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct App {
+    pub id: String,
+    pub name: String,
+    /// SHA-256 of the token in hex. The token itself is shown once and not kept.
+    pub token_hash: String,
+    /// Address of the web page that may use the token, such as
+    /// `http://localhost:5173`. Pages are refused without it.
+    #[serde(default)]
+    pub origin: Option<String>,
+    /// IDs of the displays it may see and control.
+    pub devices: Vec<String>,
+    pub max_priority: u8,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     pub schema_version: u32,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default)]
+    pub api: Api,
     /// By device ID.
     #[serde(default)]
     pub devices: BTreeMap<String, DeviceConfig>,
@@ -118,6 +155,7 @@ impl Default for Config {
         Self {
             schema_version: SCHEMA_VERSION,
             settings: Settings::default(),
+            api: Api::default(),
             devices: BTreeMap::new(),
         }
     }

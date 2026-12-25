@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crate::devices::{DisplayDriver, EncodedFrame};
+use crate::media::transform::Rotation;
 use crate::media::{self, MediaError, MediaReader, RenderOptions};
 use crate::overlay::{Layer, Overlay};
 use crate::sensors::{Sensor, Sensors};
@@ -30,8 +31,16 @@ pub struct Media {
     pub looping: bool,
 }
 
+/// Content that covers the user's media for a while.
+#[derive(Debug)]
+pub enum Guest {
+    Frame(EncodedFrame),
+    Media(Media),
+}
+
 #[derive(Debug)]
 enum Command {
+    Guest(Option<Guest>),
     Play(Media),
     Stop,
     Pause(bool),
@@ -88,6 +97,7 @@ impl Player {
                 shared,
                 status: Status::default(),
                 playback: None,
+                guest: None,
                 speed: 1.0,
                 interval: interval(max_fps),
                 retry_at: Some(Instant::now()),
@@ -154,6 +164,11 @@ impl Player {
     /// Drawn over whatever is playing. `quality` is used for the result.
     pub fn set_overlays(&self, overlays: Vec<Overlay>, quality: u8) {
         self.send(Command::Overlays(overlays, quality));
+    }
+
+    /// Covers the media of the user, without overlays, until `None` follows.
+    pub fn set_guest(&self, guest: Option<Guest>) {
+        self.send(Command::Guest(guest));
     }
 
     pub fn set_auto_reconnect(&self, enabled: bool) {
@@ -223,8 +238,12 @@ impl Clock {
 }
 
 struct Playback {
-    media: Media,
-    reader: MediaReader,
+    orientation: Rotation,
+    looping: bool,
+    /// `None` for a single frame from outside.
+    reader: Option<MediaReader>,
+    /// Whether the overlays of the user belong on it.
+    overlays: bool,
     clock: Clock,
     current: EncodedFrame,
     /// Media time at which the current frame ends, `None` if it stays for good.
@@ -238,8 +257,10 @@ impl Playback {
             MediaReader::open(media.path.as_deref(), media.render, driver.capabilities())?;
         let first = reader.next_frame(|_| true)?.ok_or(MediaError::Empty)?;
         Ok(Self {
-            media,
-            reader,
+            orientation: media.render.orientation,
+            looping: media.looping,
+            reader: Some(reader),
+            overlays: true,
             clock: Clock {
                 wall: Instant::now(),
                 media: Duration::ZERO,
@@ -252,11 +273,32 @@ impl Playback {
         })
     }
 
+    fn single(frame: EncodedFrame) -> Self {
+        Self {
+            orientation: Rotation::default(),
+            looping: false,
+            reader: None,
+            overlays: false,
+            clock: Clock {
+                wall: Instant::now(),
+                media: Duration::ZERO,
+                speed: 1.0,
+                paused: false,
+            },
+            current: frame,
+            ends: None,
+            current_sent: false,
+        }
+    }
+
     /// Moves to the frame that belongs on screen now and returns how many
     /// frames were passed over without being sent.
     fn advance(&mut self) -> Result<u64, MediaError> {
         let mut skipped = 0;
         let started = Instant::now();
+        let Some(reader) = &mut self.reader else {
+            return Ok(0);
+        };
         while let Some(ends) = self.ends {
             let now = Instant::now();
             let position = self.clock.position(now);
@@ -267,7 +309,7 @@ impl Playback {
                 self.clock.set(now, ends);
             }
             let position = self.clock.position(now);
-            match self.reader.next_frame(|delay| ends + delay > position)? {
+            match reader.next_frame(|delay| ends + delay > position)? {
                 Some(frame) => {
                     skipped += u64::from(!self.current_sent);
                     self.current_sent = false;
@@ -276,8 +318,8 @@ impl Playback {
                         self.current = image;
                     }
                 }
-                None if self.media.looping && self.reader.position() > 1 => {
-                    self.reader.rewind()?;
+                None if self.looping && reader.position() > 1 => {
+                    reader.rewind()?;
                 }
                 None => self.ends = None,
             }
@@ -303,6 +345,8 @@ struct Worker {
     shared: Arc<Mutex<Status>>,
     status: Status,
     playback: Option<Playback>,
+    /// Shown instead of `playback`.
+    guest: Option<Playback>,
     speed: f64,
     interval: Duration,
     /// `None` when automatic reconnection is off and the display failed.
@@ -374,6 +418,26 @@ impl Worker {
                 }
                 Err(e) => self.status.media_error = Some(e.to_string()),
             },
+            Command::Guest(None) => {
+                if self.guest.take().is_some() && self.playback.is_none() {
+                    self.last_sent = None;
+                    self.status.frame = None;
+                }
+            }
+            Command::Guest(Some(Guest::Frame(frame))) => {
+                self.guest = Some(Playback::single(frame));
+            }
+            Command::Guest(Some(Guest::Media(media))) => {
+                match Playback::open(media, self.driver.as_ref(), 1.0) {
+                    Ok(playback) => {
+                        self.guest = Some(Playback {
+                            overlays: false,
+                            ..playback
+                        });
+                    }
+                    Err(e) => log::warn!("cannot show the media of an application: {e}"),
+                }
+            }
             Command::Stop => {
                 self.playback = None;
                 self.last_sent = None;
@@ -421,7 +485,10 @@ impl Worker {
 
     /// Sends a frame if one is due and returns when to look again.
     fn play(&mut self) -> Option<Instant> {
-        let playback = self.playback.as_mut()?;
+        let playback = match &mut self.guest {
+            Some(guest) => guest,
+            None => self.playback.as_mut()?,
+        };
         match playback.advance() {
             Ok(skipped) => self.status.skipped += skipped,
             Err(e) => {
@@ -429,18 +496,25 @@ impl Worker {
                 playback.ends = None;
             }
         }
-        self.status.cached_bytes = playback.reader.cached_bytes();
-        self.status.fully_cached = playback.reader.fully_cached();
+        if let Some(reader) = &playback.reader {
+            self.status.cached_bytes = reader.cached_bytes();
+            self.status.fully_cached = reader.fully_cached();
+        }
 
         let caps = self.driver.capabilities();
-        let orientation = playback.media.render.orientation;
-        self.layer
-            .update(&self.sensors, caps.visible_size(orientation), orientation);
+        let orientation = playback.orientation;
+        let overlays = playback.overlays && !self.layer.is_empty();
+        if overlays {
+            self.layer
+                .update(&self.sensors, caps.visible_size(orientation), orientation);
+        }
+        let layer = if overlays { self.layer.version() } else { 0 };
 
         let now = Instant::now();
-        let unchanged = self.last_sent.as_ref().filter(|sent| {
-            sent.layer == self.layer.version() && sent.background.jpeg == playback.current.jpeg
-        });
+        let unchanged = self
+            .last_sent
+            .as_ref()
+            .filter(|sent| sent.layer == layer && sent.background.jpeg == playback.current.jpeg);
         let mut refresh_at = unchanged.map_or(now, |sent| sent.at + REFRESH);
         if now >= refresh_at && now >= self.slot {
             // Counting from the previous slot keeps small delays from adding up.
@@ -448,7 +522,7 @@ impl Worker {
             let background = playback.current.clone();
             let frame = match unchanged {
                 Some(sent) => sent.frame.clone(),
-                None if self.layer.is_empty() => background.clone(),
+                None if !overlays => background.clone(),
                 None => match compose(&background, &self.layer, self.quality, caps.max_frame_bytes)
                 {
                     Ok(frame) => frame,
@@ -465,7 +539,7 @@ impl Worker {
                     self.last_sent = Some(Sent {
                         at: now,
                         background,
-                        layer: self.layer.version(),
+                        layer,
                         frame,
                     });
                     self.status.sent += 1;

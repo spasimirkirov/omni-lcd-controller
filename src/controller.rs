@@ -4,13 +4,14 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use crate::config::{Config, DeviceConfig, Profile, Settings};
+use crate::config::{Api, Config, DeviceConfig, Profile, Settings};
 use crate::devices::discovery::{DiscoveredDevice, discover};
 use crate::devices::thermaltake::{Kind, ThermaltakeLcd};
 use crate::devices::{DisplayCapabilities, hotplug};
-use crate::player::{Player, Status};
+use crate::leases::{Lease, Leases};
+use crate::player::{Guest, Player, Status};
 use crate::sensors::Sensors;
 use crate::system;
 
@@ -27,6 +28,8 @@ pub struct DeviceView {
     pub status: Status,
     /// The saved configuration.
     pub config: DeviceConfig,
+    /// Name of the application that controls the display at the moment.
+    pub guest: Option<String>,
 }
 
 struct Device {
@@ -43,6 +46,7 @@ struct State {
     config: Config,
     path: PathBuf,
     devices: Vec<Device>,
+    leases: Leases,
     vendor_running: bool,
     /// Latest problem worth showing; the user can dismiss it.
     notice: Option<String>,
@@ -68,6 +72,7 @@ impl Controller {
             config,
             path,
             devices: Vec::new(),
+            leases: Leases::default(),
             vendor_running: false,
             notice,
         }));
@@ -134,34 +139,111 @@ impl Controller {
         let mut state = lock(&self.state);
         state.config.devices.insert(id.to_owned(), config);
         state.save();
+        state.end_guest(id);
         state.show(id);
     }
 
     /// Shows the saved profile again.
     pub fn restore(&self, id: &str) {
-        lock(&self.state).show(id);
+        let mut state = lock(&self.state);
+        state.end_guest(id);
+        state.show(id);
     }
 
     pub fn restore_all(&self) {
-        let state = lock(&self.state);
+        let mut state = lock(&self.state);
+        state.end_guests(|_| true);
         for device in &state.devices {
             state.show(&device.info.id);
         }
     }
 
     pub fn stop(&self, id: &str) {
-        lock(&self.state).with_player(id, Player::stop);
+        let mut state = lock(&self.state);
+        state.end_guest(id);
+        state.with_player(id, Player::stop);
     }
 
     pub fn set_paused(&self, id: &str, paused: bool) {
-        lock(&self.state).with_player(id, |p| p.set_paused(paused));
+        let mut state = lock(&self.state);
+        state.end_guest(id);
+        state.with_player(id, |p| p.set_paused(paused));
     }
 
     pub fn set_all_paused(&self, paused: bool) {
-        let state = lock(&self.state);
+        let mut state = lock(&self.state);
+        state.end_guests(|_| true);
         for player in state.devices.iter().filter_map(|d| d.player.as_ref()) {
             player.set_paused(paused);
         }
+    }
+
+    pub fn api(&self) -> Api {
+        lock(&self.state).config.api.clone()
+    }
+
+    /// Changes and saves the access of other programs. Leases of programs that
+    /// lost their access end.
+    pub fn update_api(&self, change: impl FnOnce(&mut Api)) {
+        let mut state = lock(&self.state);
+        change(&mut state.config.api);
+        state.save();
+        let api = state.config.api.clone();
+        state.end_guests(|l| !api.enabled || !api.apps.iter().any(|a| a.id == l.app));
+    }
+
+    /// Hands a display to an application. On refusal, returns the time until the
+    /// current lease runs out.
+    pub fn acquire(&self, device: &str, lease: Lease) -> Result<Duration, Duration> {
+        let mut state = lock(&self.state);
+        let duration = state.leases.acquire(device, lease, Instant::now())?;
+        // Nothing of an earlier lease stays; the user's profile shows until the
+        // new owner sends something.
+        state.with_player(device, |p| p.set_guest(None));
+        Ok(duration)
+    }
+
+    /// Shows content of the lease owner and renews the lease; `false` if it is over.
+    pub fn show_guest(&self, device: &str, lease: &str, app: &str, guest: Guest) -> bool {
+        let mut state = lock(&self.state);
+        let now = Instant::now();
+        let valid = state.leases.renew(device, lease, app, now).is_some();
+        if valid {
+            state.with_player(device, |p| p.set_guest(Some(guest)));
+        }
+        valid
+    }
+
+    pub fn renew_lease(&self, device: &str, lease: &str, app: &str) -> Option<Duration> {
+        let now = Instant::now();
+        lock(&self.state).leases.renew(device, lease, app, now)
+    }
+
+    pub fn lease_is_valid(&self, device: &str, lease: &str, app: &str) -> bool {
+        let now = Instant::now();
+        lock(&self.state).leases.is_valid(device, lease, app, now)
+    }
+
+    pub fn stream_lost(&self, device: &str, lease: &str, app: &str) {
+        let now = Instant::now();
+        lock(&self.state)
+            .leases
+            .stream_lost(device, lease, app, now);
+    }
+
+    /// Returns `false` if the lease was already over.
+    pub fn release_lease(&self, device: &str, lease: &str, app: &str) -> bool {
+        let mut state = lock(&self.state);
+        let valid = state.leases.is_valid(device, lease, app, Instant::now());
+        if valid {
+            state.end_guest(device);
+        }
+        valid
+    }
+
+    /// Must be called regularly while applications have access.
+    pub fn end_expired_leases(&self) {
+        lock(&self.state).end_guests(|_| false);
     }
 
     pub fn rescan(&self) {
@@ -196,6 +278,10 @@ impl State {
             capabilities: device.capabilities,
             status: player.map(Player::status).unwrap_or_default(),
             config: self.device_config(&device.info.id),
+            guest: self
+                .leases
+                .holder(&device.info.id)
+                .map(|l| l.source.clone()),
         }
     }
 
@@ -221,6 +307,20 @@ impl State {
         let device = self.devices.iter().find(|d| d.info.id == id);
         if let Some(player) = device.and_then(|d| d.player.as_ref()) {
             action(player);
+        }
+    }
+
+    /// The user's own actions always end the control of an application.
+    fn end_guest(&mut self, id: &str) {
+        if self.leases.end(id) {
+            self.with_player(id, |p| p.set_guest(None));
+        }
+    }
+
+    /// Ends matching leases and those that ran out.
+    fn end_guests(&mut self, matches: impl Fn(&Lease) -> bool) {
+        for id in self.leases.end_where(Instant::now(), matches) {
+            self.with_player(&id, |p| p.set_guest(None));
         }
     }
 

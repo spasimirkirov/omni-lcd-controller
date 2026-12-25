@@ -5,6 +5,7 @@ pub mod config;
 pub mod controller;
 pub mod devices;
 pub mod encoder;
+pub mod leases;
 pub mod media;
 pub mod overlay;
 pub mod patterns;

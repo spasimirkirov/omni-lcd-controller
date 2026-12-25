@@ -102,3 +102,7 @@ body.dropping main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 pre { background: var(--side); padding: 14px; border-radius: 8px; overflow: auto; font: 12px/1.5 Consolas, monospace; }
 @media (max-width: 960px) { .columns { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { body { grid-template-columns: 1fr; } #sidebar { position: static; height: auto; } }
+.programs { margin-top: 12px; }
+.program { border-top: 1px solid var(--line, #2a2f38); padding: 10px 0; }
+.problem { color: var(--bad); }
+input[type="text"][readonly] { font-family: Consolas, monospace; flex: 1; }

@@ -1,0 +1,86 @@
+<!doctype html>
+<!--
+  Streams a Three.js scene to a TTPal display.
+
+  1. In TTPal: Settings, Other programs. Turn the access on, enter
+     http://localhost:8000 as the web page, and create a token.
+  2. In this folder: python -m http.server 8000 --bind 127.0.0.1
+  3. Open http://localhost:8000/live.html and enter the token.
+
+  Three.js comes from the jsDelivr CDN. Replace makeScene() with your own scene.
+-->
+<html lang="en">
+<meta charset="utf-8">
+<title>TTPal live example</title>
+<style>
+  body { font: 15px system-ui; background: #14171c; color: #e6e9ef; padding: 24px; }
+  input { width: 34em; max-width: 90%; }
+  canvas { display: block; margin-top: 16px; border-radius: 12px; }
+</style>
+<label>Token <input id="token" type="password" autocomplete="off"></label>
+<select id="device" aria-label="Display"></select>
+<button id="start">Connect</button>
+<p id="status">Not connected.</p>
+<script type="importmap">
+  { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js" } }
+</script>
+<script type="module">
+import * as THREE from "three";
+import { TTPal } from "./ttpal.js";
+
+const $ = (id) => document.getElementById(id);
+const say = (text) => { $("status").textContent = text; };
+
+function makeScene(width, height) {
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(1);
+  renderer.setSize(width, height);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x101428);
+  const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
+  camera.position.z = 5;
+  const knot = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(1, 0.32, 160, 24),
+    new THREE.MeshStandardMaterial({ color: 0xff4fa3, roughness: 0.3, metalness: 0.4 }),
+  );
+  const light = new THREE.DirectionalLight(0x66d9ff, 4);
+  light.position.set(2, 3, 4);
+  scene.add(knot, light, new THREE.AmbientLight(0x8060ff, 1.5));
+  return {
+    canvas: renderer.domElement,
+    render(seconds) {
+      knot.rotation.set(seconds * 0.7, seconds, 0);
+      renderer.render(scene, camera);
+    },
+  };
+}
+
+let ttpal, stream, view;
+$("start").onclick = async () => {
+  try {
+    if (!ttpal || !$("device").value) {
+      ttpal = new TTPal($("token").value.trim());
+      const { devices } = await ttpal.devices();
+      $("device").replaceChildren(...devices.map((d) => new Option(`${d.name} (${d.width}x${d.height})`, d.id)));
+      $("start").textContent = "Start";
+      return say("Choose a display and press Start.");
+    }
+    if (stream) {
+      await stream.stop();
+      return;
+    }
+    const id = $("device").value;
+    stream = await ttpal.stream(id, { source: "Live example" });
+    view = makeScene(stream.width, stream.height);
+    document.querySelector("canvas")?.remove();
+    document.body.append(view.canvas);
+    $("start").textContent = "Stop";
+    say("Live. The tab may stay in the background, but do not close it.");
+    stream.onend = (reason) => { stream = null; $("start").textContent = "Start"; say(`Ended: ${reason}`); };
+    stream.run(view.canvas, (seconds) => view.render(seconds), 30).catch((e) => say(e.message));
+  } catch (e) {
+    say(e.message);
+  }
+};
+</script>
+</html>

@@ -298,7 +298,7 @@ function devicePage(id) {
   canvases.set(id, canvas);
   const status = h("div", { class: "status" });
   const problems = h("div", { class: "error" });
-  const play = h("button", { onclick: () => send(device().playing && !device().paused ? "pause" : "play", { device: id }) });
+  const play = h("button", { onclick: () => send(device().playing && !device().paused && !device().guest ? "pause" : "play", { device: id }) });
   const stop = h("button", { title: "The display returns to its own screen", onclick: () => send("stop", { device: id }) }, "Stop");
   const apply = h("button", { class: "primary", onclick: () => send("apply", { device: id, config: config() }) }, "Apply and save");
   const discard = h("button", { onclick: () => { delete drafts[id]; send("draft", { device: id }); refresh(); } }, "Discard changes");
@@ -508,11 +508,12 @@ function devicePage(id) {
     canvas.style.height = `${308 * size[1] / Math.max(...size)}px`;
     status.className = `status ${draft ? "draft" : "muted"}`;
     status.textContent = draft ? "Preview only, not on the display yet"
+      : d.guest ? `Shown by ${d.guest}. Press Play to take the display back.`
       : !d.playing ? "Stopped" : d.paused ? "Paused" : `On the display, ${rates[id].fps.toFixed(1)} FPS`;
     problems.textContent = [...d.errors, ...(draft && state.preview_error ? [state.preview_error] : [])].join(" ");
-    play.textContent = d.playing && !d.paused ? "Pause" : "Play";
-    play.disabled = !d.connected || (!d.playing && !d.config.profile.media && !d.config.profile.overlays.length);
-    stop.disabled = !d.playing;
+    play.textContent = d.playing && !d.paused && !d.guest ? "Pause" : "Play";
+    play.disabled = !d.connected || (!d.guest && !d.playing && !d.config.profile.media && !d.config.profile.overlays.length);
+    stop.disabled = !d.playing && !d.guest;
     apply.disabled = discard.disabled = !draft;
     const profile = config().profile;
     if ((!profile.media && !profile.overlays.length) || (!draft && !d.playing)) {
@@ -641,7 +642,7 @@ function dashboardPage() {
     const link = h("span", { class: "muted" });
     const media = h("div", { class: "file" });
     const facts = h("div", { class: "muted" });
-    const play = h("button", { onclick: () => send(device().playing && !device().paused ? "pause" : "play", { device: id }) });
+    const play = h("button", { onclick: () => send(device().playing && !device().paused && !device().guest ? "pause" : "play", { device: id }) });
     updates.push(() => {
       const now = device();
       if (!now) return;
@@ -652,12 +653,14 @@ function dashboardPage() {
       canvas.style.width = `${200 * size[0] / Math.max(...size)}px`;
       canvas.style.height = `${200 * size[1] / Math.max(...size)}px`;
       media.textContent = profile.media ?? (profile.overlays.length ? "Text and sensors only" : "Nothing loaded");
+      if (now.guest) media.textContent = `Shown by ${now.guest}`;
       media.title = media.textContent;
       const sensors = profile.overlays.length ? `, ${profile.overlays.length} text${profile.overlays.length > 1 ? "s" : ""}` : "";
       facts.textContent = (!now.playing ? "Stopped" : now.paused ? "Paused" : `Playing, ${rates[id].fps.toFixed(1)} FPS`) + sensors;
-      play.textContent = now.playing && !now.paused ? "Pause" : "Play";
-      play.disabled = !now.connected || (!now.playing && !profile.media && !profile.overlays.length);
-      if (!now.playing) canvas.getContext("2d").clearRect(-999, -999, 1999, 1999);
+      if (now.guest) facts.textContent = `${rates[id].fps.toFixed(1)} FPS. Press Play to take it back.`;
+      play.textContent = now.playing && !now.paused && !now.guest ? "Pause" : "Play";
+      play.disabled = !now.connected || (!now.guest && !now.playing && !profile.media && !profile.overlays.length);
+      if (!now.playing && !now.guest) canvas.getContext("2d").clearRect(-999, -999, 1999, 1999);
     });
     return h("div", { class: "card device" }, h("div", { class: "screen" }, canvas),
       h("div", { class: "info" }, h("small", {}, KINDS.find(([k]) => k === d.kind)[1]), h("h3", {}, d.name.replace("Thermaltake ", "")), link, media, facts,
@@ -716,8 +719,59 @@ function settingsPage() {
         number("Animation cache per display", "cache_mb", 0, 256, "MB"),
         h("span", {}, "Log level"), h("div", {}, level)),
       h("p", { class: "hint" }, "Animations that do not fit in the cache are decoded again on every pass, which uses more CPU.")),
+    programsCard(syncs),
     h("button", { onclick: () => send("settings", { settings: {} }) }, "Restore default settings"),
-    h("p", { class: "hint" }, "Display profiles are kept."));
+    h("p", { class: "hint" }, "Display profiles and programs are kept."));
+}
+
+/** Access for other programs on this computer. */
+function programsCard(syncs) {
+  const field = (label, props) => { const input = h("input", { "aria-label": label, ...props }); return [input, h("span", {}, label), h("div", {}, input)]; };
+  const enabled = h("input", { type: "checkbox", onchange: () => send("api", { enabled: enabled.checked, port: state.api.port }) });
+  const port = h("input", { type: "number", min: 1024, max: 65535, "aria-label": "Port", onchange: () => {
+    send("api", { enabled: state.api.enabled, port: Math.round(Math.min(65535, Math.max(1024, Number(port.value) || 47632))) });
+  } });
+  const list = h("div", { class: "programs" });
+  const details = h("div", {});
+  let key = "";
+  syncs.push(() => {
+    enabled.checked = state.api.enabled;
+    if (document.activeElement !== port) port.value = state.api.port;
+    details.style.display = state.api.enabled || state.api.apps.length ? "" : "none";
+    const next = JSON.stringify([state.api.apps, state.devices.map((d) => d.id)]);
+    if (next === key) return;
+    key = next;
+    const names = (app) => app.devices.map((id) => state.devices.find((d) => d.id === id)?.name.replace("Thermaltake ", "") ?? "a missing display").join(", ");
+    list.replaceChildren(...state.api.apps.map((app) => h("div", { class: "row program" },
+      h("div", { class: "grow" }, h("b", {}, app.name), h("div", { class: "hint" }, `${names(app)}${app.origin ? `, page ${app.origin}` : ""}`)),
+      h("button", { class: "danger", onclick: () => send("remove_app", { id: app.id }) }, "Remove access"))));
+  });
+
+  const [name, ...nameRow] = field("Name", { type: "text", maxLength: 60, placeholder: "My program" });
+  const [origin, ...originRow] = field("Web page (optional)", { type: "text", placeholder: "http://localhost:5173" });
+  const boxes = state.devices.map((d) => [d.id, h("input", { type: "checkbox", checked: true }), d.name.replace("Thermaltake ", "")]);
+  const result = h("div", { role: "status" });
+  const add = async () => {
+    try {
+      const devices = boxes.filter(([, box]) => box.checked).map(([id]) => id);
+      const token = await invoke("add_app", { app: { name: name.value, origin: origin.value || null, devices, max_priority: 50 } });
+      const text = h("input", { type: "text", readOnly: true, value: token, "aria-label": "Token", onfocus: () => text.select() });
+      const copy = h("button", { onclick: async () => { await navigator.clipboard.writeText(token); copy.textContent = "Copied"; } }, "Copy");
+      result.replaceChildren(h("p", {}, "Give this token to the program now. It is not shown again."), h("div", { class: "row" }, text, copy));
+      name.value = origin.value = "";
+      load();
+    } catch (e) {
+      result.replaceChildren(h("p", { class: "problem" }, String(e)));
+    }
+  };
+  details.append(h("div", { class: "grid", style: "grid-template-columns:220px 1fr" }, h("span", {}, "Port"), h("div", {}, port)), list,
+    h("h3", { style: "margin-top:16px" }, "Allow a program"),
+    h("div", { class: "grid", style: "grid-template-columns:220px 1fr" }, nameRow, originRow,
+      h("span", {}, "Displays"), h("div", { class: "row" }, boxes.map(([, box, text]) => h("label", { class: "check" }, box, text)))),
+    h("button", { style: "margin-top:12px", onclick: add }, "Create token"), result);
+  return h("div", { class: "card" }, h("h2", {}, "Other programs"),
+    h("label", { class: "check" }, enabled, "Let programs on this computer show pictures on the displays"),
+    h("p", { class: "hint" }, "Every program needs its own token. It only gets the displays for a limited time; your profile returns by itself."), details);
 }
 
 function diagnosticsPage() {
