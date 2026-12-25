@@ -1,0 +1,43 @@
+# Rust build output (Cargo.lock IS committed: TTPal is an application)
+/target/
+**/*.rs.bk
+*.pdb
+
+# Internal planning notes, not part of the public project
+/MASTER_PROMPT.md
+
+# Release packaging output
+/dist/
+*.zip
+*.sha256
+
+# Logs, crash dumps, profiling
+*.log
+/logs/
+*.dmp
+*.etl
+
+# Local measurements and USB captures: may contain device serial numbers
+/local/
+*.pcap
+*.pcapng
+
+# Private or copyrighted media used for local testing
+/media-local/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.token
+
+# Editors, tools, OS
+.vs/
+.vscode/
+.idea/
+.claude/settings.local.json
+CLAUDE.local.md
+/graphify-out/
+Thumbs.db
+desktop.ini
+.DS_Store
