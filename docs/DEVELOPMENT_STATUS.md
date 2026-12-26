@@ -105,8 +105,10 @@ Not tested: unplugging a display, sleep and resume.
   change when the user looks at something else during a game.
 
 Checked in the window without the LCDs: creating, refusing a used name, adding a program,
-switching by hand, and switching for a stand-in program and back. Not tested: the LCDs,
-the menu next to the clock, a real game.
+switching by hand, and switching for a stand-in program and back. The last one was checked
+on both LCDs too: they stayed connected and played on. Not tested: the menu next to the
+clock, a real game. Once the window did not answer for about 12 seconds while a game
+covered it; this did not happen again without the game, and the cause is not known.
 
 ## Milestone 4 - Sensors: usable
 

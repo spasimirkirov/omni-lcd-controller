@@ -1,6 +1,6 @@
 [package]
 name = "omni-lcd"
-version = "0.1.0-alpha.7"
+version = "0.1.0-alpha.8"
 edition = "2024"
 license = "MIT"
 description = "A lightweight, open-source controller for the small LCD screens of PC coolers and cases"
