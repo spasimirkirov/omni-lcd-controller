@@ -38,6 +38,9 @@ more, but only while it is open. Without sensor values Omni LCD needs less: see
   columns, quarters or diagonals. Choose the value and color of every section, the
   text size, numbers, bars or dials, solid, transparent or acrylic text, and a background color. Everything is fitted for you, also on the
   round display.
+- **Profiles** for all displays together, such as *Work* and *Gaming*. Switch with one
+  click in the window or next to the clock, or let a profile start by itself while a
+  game or another program runs.
 - **Changes show on the display at once**, and *Undo* takes them back.
 - **Upside down or sideways displays**: tell Omni LCD how each one is mounted.
 - **Live pictures from other programs**, for example a Three.js scene on the CPU

@@ -89,6 +89,25 @@ Start with Windows was seen working after a sign-in, with both displays found.
 
 Not tested: unplugging a display, sleep and resume.
 
+## Profiles: usable
+
+- `src/scenes.rs`. A profile in the window is a `Scene` in the code: what every display
+  shows. How a display is mounted belongs to the display and is the same in all of them.
+- One profile is always in use, and changes are saved in it. The first start after an
+  update makes one called *Default* from the current settings. Older versions ignore the
+  new entries of the file and show what was in use last.
+- A profile can list programs. While one of them runs, the profile is shown, and the
+  earlier one returns after it, also when Omni LCD was restarted in between. A choice by
+  hand stays until the next program starts.
+- Only the names in the Windows process list are read, every 5 seconds, together with the
+  check for TT RGB PLUS. The programs are not opened, because anti-cheat software could
+  object. The running program counts, not the window in front, so the displays do not
+  change when the user looks at something else during a game.
+
+Checked in the window without the LCDs: creating, refusing a used name, adding a program,
+switching by hand, and switching for a stand-in program and back. Not tested: the LCDs,
+the menu next to the clock, a real game.
+
 ## Milestone 4 - Sensors: usable
 
 - CPU load, memory, NVIDIA GPU (NVML) and coolant, read once per second and only

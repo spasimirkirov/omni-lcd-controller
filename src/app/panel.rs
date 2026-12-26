@@ -5,11 +5,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use omni_lcd::config::{App, DeviceConfig, Settings};
+use omni_lcd::config::{App, DeviceConfig, Profile, Settings};
 use omni_lcd::controller::Controller;
 use omni_lcd::devices::{DisplayCapabilities, DisplayShape, EncodedFrame};
 use omni_lcd::media::transform::Rotation;
 use omni_lcd::media::{MediaReader, RenderOptions};
+use omni_lcd::scenes::Scene;
 use omni_lcd::sensors::Sensor;
 use omni_lcd::system;
 use serde::Deserialize;
@@ -112,6 +113,12 @@ pub fn pictures(panel: State<'_, Panel>) -> Response {
 #[tauri::command(async)]
 pub fn diagnostics(panel: State<'_, Panel>) -> String {
     report::text(&panel.controller)
+}
+
+/// Running programs that can be added to a scene.
+#[tauri::command(async)]
+pub fn programs() -> Vec<String> {
+    system::programs_with_windows()
 }
 
 /// Connected devices that could be a display without support.
@@ -265,7 +272,24 @@ pub enum Command {
     /// Shows a changed profile at once.
     Apply {
         device: String,
+        /// The active scene when the change was made. A program may have started
+        /// since then, and the change does not belong to its scene.
+        scene: Option<u32>,
         config: DeviceConfig,
+    },
+    SelectScene {
+        id: u32,
+    },
+    AddScene {
+        name: String,
+    },
+    ChangeScene {
+        id: u32,
+        name: String,
+        programs: Vec<String>,
+    },
+    DeleteScene {
+        id: u32,
     },
     /// Writes the changes to the disk, after the last of them.
     Save,
@@ -336,12 +360,20 @@ impl Panel {
                 session.preview = None;
                 session.shown.clear();
             }
-            Command::Apply { device, config } => {
+            Command::Apply { scene, .. }
+                if scene.is_some_and(|id| id != controller.active_scene()) => {}
+            Command::Apply { device, config, .. } => {
                 if !controller.devices().iter().any(|d| d.id == device) {
                     return Err("This display is no longer known.".into());
                 }
                 controller.apply(&device, self.with_path(config)?);
             }
+            Command::SelectScene { id } => controller.select_scene(id),
+            Command::AddScene { name } => controller.add_scene(&name)?,
+            Command::ChangeScene { id, name, programs } => {
+                controller.change_scene(id, &name, &programs)?;
+            }
+            Command::DeleteScene { id } => controller.delete_scene(id)?,
             Command::Save => controller.save_changes(),
             Command::Play { device } => {
                 let paused = |s: &omni_lcd::player::Status| s.playing && s.paused;
@@ -365,9 +397,17 @@ impl Panel {
                 let used = controller
                     .devices()
                     .iter()
-                    .any(|d| file_name(&d.config).as_deref() == Some(&name));
+                    .any(|d| file_name(&d.config.profile).as_deref() == Some(&name));
                 if used {
                     return Err("A display uses this file. Choose another one first.".into());
+                }
+                let (scenes, active, _) = controller.scenes();
+                let uses = |s: &&Scene| {
+                    let mut names = s.devices.values().filter_map(file_name);
+                    s.id != active && names.any(|n| n == name)
+                };
+                if let Some(scene) = scenes.iter().find(uses) {
+                    return Err(format!("The profile {} uses this file.", scene.name));
                 }
                 self.library
                     .remove(&name)
@@ -423,7 +463,7 @@ impl Panel {
                     .flatten()
                     .collect();
                 let mut config = d.config.clone();
-                config.profile.media = file_name(&d.config).map(PathBuf::from);
+                config.profile.media = file_name(&d.config.profile).map(PathBuf::from);
                 json!({
                     "id": d.id,
                     "name": d.name,
@@ -458,12 +498,24 @@ impl Panel {
                 "hardware": sensors.hardware(),
             })
         });
+        let (scenes, active, return_to) = controller.scenes();
+        let scenes = scenes.iter().map(|s| {
+            json!({
+                "id": s.id,
+                "name": s.name,
+                "programs": s.programs,
+                "media": s.devices.values().filter_map(file_name).collect::<Vec<_>>(),
+            })
+        });
         let api = controller.api();
         let apps = api.apps.iter().map(|a| {
             json!({"id": a.id, "name": a.name, "origin": a.origin, "devices": a.devices, "max_priority": a.max_priority})
         });
         json!({
             "sensors": sensors,
+            "scenes": scenes.collect::<Vec<_>>(),
+            "active_scene": active,
+            "return_to": return_to,
             "cpu_temperature": omni_lcd::cpu_service::cpu_temperature().is_some(),
             "api": {
                 "enabled": api.enabled,
@@ -552,8 +604,8 @@ impl Panel {
     }
 }
 
-fn file_name(config: &DeviceConfig) -> Option<String> {
-    let name = config.profile.media.as_ref()?.file_name()?;
+fn file_name(profile: &Profile) -> Option<String> {
+    let name = profile.media.as_ref()?.file_name()?;
     Some(name.to_string_lossy().into_owned())
 }
 
@@ -597,6 +649,11 @@ mod tests {
         for text in [
             r#"{"cmd":"watch","devices":["a"],"sensors":true}"#,
             r#"{"cmd":"save"}"#,
+            r#"{"cmd":"apply","device":"a","scene":2,"config":{}}"#,
+            r#"{"cmd":"select_scene","id":2}"#,
+            r#"{"cmd":"add_scene","name":"Game"}"#,
+            r#"{"cmd":"change_scene","id":2,"name":"Game","programs":["game.exe"]}"#,
+            r#"{"cmd":"delete_scene","id":2}"#,
             r#"{"cmd":"apply","device":"a","config":{"orientation":"R180","profile":{"media":"a.gif","transform":{"scaling":{"manual":{"scale":1.5,"x":0,"y":3}},"rotation":"R90"},"overlay":{"layout":"diagonal_up","style":"ring","size":70,"material":"acrylic","opacity":80,"backing":"color","backing_color":[0,0,0],"backing_opacity":30,"sections":[{"sensor":"gpu_load","color":[1,2,3]},{"sensor":null}]}}}}"#,
             r#"{"cmd":"apply","device":"a","config":{"profile":{"transform":{"scaling":"center_crop"}}}}"#,
             r#"{"cmd":"settings","settings":{"log_level":"DEBUG"}}"#,

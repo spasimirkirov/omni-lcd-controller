@@ -12,10 +12,12 @@ use crate::devices::thermaltake::{Kind, ThermaltakeLcd};
 use crate::devices::{DisplayCapabilities, hotplug};
 use crate::leases::{Lease, Leases};
 use crate::player::{Guest, Player, Status};
+use crate::scenes::{Scene, Switcher};
 use crate::sensors::Sensors;
 use crate::system;
 
-const VENDOR_CHECK: Duration = Duration::from_secs(5);
+/// How often the running programs are checked.
+const PROGRAM_CHECK: Duration = Duration::from_secs(5);
 /// Lets all interfaces of a newly plugged display appear first.
 const SETTLE: Duration = Duration::from_millis(500);
 
@@ -50,6 +52,9 @@ struct State {
     vendor_running: bool,
     /// Whether `config` differs from the file.
     unsaved: bool,
+    switcher: Switcher,
+    /// Told when the list of scenes or the active one changes.
+    scenes_changed: Option<Sender<()>>,
     /// Latest problem worth showing; the user can dismiss it.
     notice: Option<String>,
 }
@@ -64,7 +69,8 @@ pub struct Controller {
 
 impl Controller {
     pub fn start(path: PathBuf) -> std::io::Result<Self> {
-        let (config, notice) = Config::load(&path);
+        let (mut config, notice) = Config::load(&path);
+        config.repair_scenes();
         if let Some(notice) = &notice {
             log::warn!("{notice}");
         }
@@ -77,6 +83,8 @@ impl Controller {
             leases: Leases::default(),
             vendor_running: false,
             unsaved: false,
+            switcher: Switcher::default(),
+            scenes_changed: None,
             notice,
         }));
         let (rescan, requests) = channel();
@@ -142,20 +150,62 @@ impl Controller {
     pub fn apply(&self, id: &str, config: DeviceConfig) {
         let mut state = lock(&self.state);
         state.end_guest(id);
-        let cache = state.config.settings.cache_mb;
-        let media = |c: &DeviceConfig| c.profile.media(c.orientation, cache);
-        let same = media(&state.device_config(id)) == media(&config);
+        let old = state.device_config(id);
         state.config.devices.insert(id.to_owned(), config);
         state.unsaved = true;
-        let config = state.device_config(id);
-        state.with_player(id, |player| {
-            if same && player.status().playing {
-                // The animation goes on where it is.
-                state.adjust(player, &config);
-            } else {
-                state.configure(player, &config);
-            }
-        });
+        state.show_change(id, &old);
+    }
+
+    /// All scenes, the active one, and the one that returns when a program ends.
+    pub fn scenes(&self) -> (Vec<Scene>, u32, Option<u32>) {
+        let state = lock(&self.state);
+        let config = &state.config;
+        (config.scenes.clone(), config.active_scene, config.return_to)
+    }
+
+    pub fn active_scene(&self) -> u32 {
+        lock(&self.state).config.active_scene
+    }
+
+    /// The user's choice, which also holds while a program of another scene runs.
+    pub fn select_scene(&self, id: u32) {
+        let mut state = lock(&self.state);
+        state.config.return_to = None;
+        state.end_guests(|_| true);
+        state.switch_scene(id);
+    }
+
+    /// Adds a copy of what the displays show and makes it the active scene.
+    pub fn add_scene(&self, name: &str) -> Result<(), String> {
+        self.change_scenes(|config| {
+            config.add_scene(name)?;
+            config.return_to = None;
+            Ok(())
+        })
+    }
+
+    pub fn change_scene(&self, id: u32, name: &str, programs: &[String]) -> Result<(), String> {
+        self.change_scenes(|config| config.change_scene(id, name, programs))
+    }
+
+    pub fn delete_scene(&self, id: u32) -> Result<(), String> {
+        self.change_scenes(|config| config.delete_scene(id))
+    }
+
+    fn change_scenes(
+        &self,
+        change: impl FnOnce(&mut Config) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let mut state = lock(&self.state);
+        change(&mut state.config)?;
+        state.save();
+        state.tell_scenes_changed();
+        Ok(())
+    }
+
+    /// Sends a message whenever the list of scenes or the active one changes.
+    pub fn on_scenes_changed(&self, listener: Sender<()>) {
+        lock(&self.state).scenes_changed = Some(listener);
     }
 
     pub fn save_changes(&self) {
@@ -320,6 +370,7 @@ impl State {
 
     fn save(&mut self) {
         self.unsaved = false;
+        self.config.store_scene();
         if let Err(e) = self.config.save(&self.path) {
             log::error!("cannot save settings: {e}");
             self.notice = Some(format!("Cannot save settings: {e}"));
@@ -349,6 +400,49 @@ impl State {
 
     fn show(&self, id: &str) {
         self.with_player(id, |player| self.configure(player, &self.device_config(id)));
+    }
+
+    /// Shows the new configuration of a display.
+    fn show_change(&self, id: &str, old: &DeviceConfig) {
+        let config = self.device_config(id);
+        let cache = self.config.settings.cache_mb;
+        let media = |c: &DeviceConfig| c.profile.media(c.orientation, cache);
+        let same = media(old) == media(&config);
+        self.with_player(id, |player| {
+            if same && player.status().playing {
+                // The animation goes on where it is.
+                self.adjust(player, &config);
+            } else {
+                self.configure(player, &config);
+            }
+        });
+    }
+
+    fn switch_scene(&mut self, id: u32) {
+        let ids: Vec<_> = self.devices.iter().map(|d| d.info.id.clone()).collect();
+        let old: Vec<_> = ids.iter().map(|id| self.device_config(id)).collect();
+        if self.config.load_scene(id) {
+            for (id, old) in ids.iter().zip(&old) {
+                self.show_change(id, old);
+            }
+            self.save();
+        }
+        // Also after a refusal, so the menu shows the right one again.
+        self.tell_scenes_changed();
+    }
+
+    fn tell_scenes_changed(&self) {
+        if let Some(listener) = &self.scenes_changed {
+            let _ = listener.send(());
+        }
+    }
+
+    /// Shows the scene of a program that was started, and the old one after it.
+    fn follow_programs(&mut self, programs: &[String]) {
+        if let Some(id) = self.switcher.step(&mut self.config, programs) {
+            log::info!("a program started or ended; now showing profile {id}");
+            self.switch_scene(id);
+        }
     }
 
     fn configure(&self, player: &Player, config: &DeviceConfig) {
@@ -446,8 +540,11 @@ fn watch(state: &Mutex<State>, requests: &Receiver<()>) {
     let mut scan = true;
     loop {
         // Checked first, so nothing is sent to a display that is in use.
-        let running = system::vendor_software_running();
-        lock(state).set_vendor_running(running);
+        if let Some(programs) = system::running_programs() {
+            let mut state = lock(state);
+            state.set_vendor_running(system::is_vendor_software(&programs));
+            state.follow_programs(&programs);
+        }
         if scan {
             match discover() {
                 Ok(found) => lock(state).merge(found),
@@ -457,7 +554,7 @@ fn watch(state: &Mutex<State>, requests: &Receiver<()>) {
                 }
             }
         }
-        scan = match requests.recv_timeout(VENDOR_CHECK) {
+        scan = match requests.recv_timeout(PROGRAM_CHECK) {
             Ok(()) => {
                 thread::sleep(SETTLE);
                 while requests.try_recv().is_ok() {}

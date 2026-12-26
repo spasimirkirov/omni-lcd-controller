@@ -11,5 +11,6 @@ pub mod media;
 pub mod overlay;
 pub mod patterns;
 pub mod player;
+pub mod scenes;
 pub mod sensors;
 pub mod system;

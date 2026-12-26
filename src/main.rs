@@ -73,6 +73,7 @@ fn run(instance: Instance, directory: &Path) -> anyhow::Result<()> {
             panel::pictures,
             panel::diagnostics,
             panel::unlisted,
+            panel::programs,
             panel::request_display,
             panel::media,
             panel::add_media,

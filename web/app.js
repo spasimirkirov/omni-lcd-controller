@@ -35,6 +35,7 @@ const ICONS = {
   external_display: "M3 7h18v10H3zM8 20h8",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   diagnostics: "M3 12h4l3-7 4 14 3-7h4",
+  profiles: "M12 3l9 5-9 5-9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5",
   request: "M12 5v14M5 12h14",
   about: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5M12 8v.01",
 };
@@ -64,7 +65,8 @@ async function push(id) {
   pushing.add(id);
   while (drafts[id]) {
     const config = drafts[id];
-    commands = commands.then(() => invoke("command", { command: { cmd: "apply", device: id, config } })).catch((e) => showError(String(e))).then(load).catch(console.error);
+    const scene = state.active_scene;
+    commands = commands.then(() => invoke("command", { command: { cmd: "apply", device: id, scene, config } })).catch((e) => showError(String(e))).then(load).catch(console.error);
     await commands;
     if (drafts[id] === config) delete drafts[id];
     await sleep(40);
@@ -113,6 +115,11 @@ document.addEventListener("visibilitychange", watch);
 
 function update(next) {
   const now = performance.now();
+  if (state && next.active_scene !== state.active_scene) {
+    // Unsent changes and "Undo" belong to the profile that was shown before.
+    drafts = {};
+    for (const id of Object.keys(past)) delete past[id];
+  }
   for (const device of next.devices) {
     const last = rates[device.id];
     if (!last) rates[device.id] = { at: now, sent: device.sent, fps: 0 };
@@ -448,7 +455,8 @@ function devicePage(id) {
   };
   syncs.push(() => {
     const selected = config().profile.media;
-    const used = state.devices.map((d) => (drafts[d.id] ?? d.config).profile.media);
+    const used = [...state.devices.map((d) => (drafts[d.id] ?? d.config).profile.media),
+      ...state.scenes.filter((s) => s.id !== state.active_scene).flatMap((s) => s.media)];
     const key = JSON.stringify([state.media, selected, used]);
     if (key === libraryKey) return;
     libraryKey = key;
@@ -461,7 +469,7 @@ function devicePage(id) {
     }));
   });
 
-  // The page reads profile files itself; the media name must exist in the library.
+  // The page reads exported files itself; the media name must exist in the library.
   const importer = h("input", { type: "file", accept: ".json", hidden: true, onchange: async () => {
     try {
       const profile = JSON.parse(await importer.files[0].text());
@@ -470,7 +478,7 @@ function devicePage(id) {
         if (!state.media.some((m) => m.name === p.media)) p.media = device().config.profile.media;
       });
     } catch {
-      showError("This is not an Omni LCD profile.");
+      showError("This is not a file with display settings of Omni LCD.");
     }
     importer.value = "";
   } });
@@ -513,8 +521,8 @@ function devicePage(id) {
     ["media", "Media", h("div", {},
       h("div", { class: "row" }, h("button", { class: "primary", onclick: () => picker.click() }, "Add files…"), picker,
         h("span", { class: "grow" }),
-        h("button", { onclick: () => importer.click() }, "Import profile…"), importer,
-        h("button", { onclick: () => save("omni-lcd-profile.json", JSON.stringify(config().profile, null, 2)) }, "Export")),
+        h("button", { onclick: () => importer.click() }, "Import display settings…"), importer,
+        h("button", { onclick: () => save("omni-lcd-display.json", JSON.stringify(config().profile, null, 2)) }, "Export")),
       library, h("p", { class: "hint" }, "PNG, JPEG, BMP, GIF or WebP. You can also drop files on this page."))],
     ["layout", "Crop and position", h("div", {},
       segments(scalings, scalingName, (p, _, v) => { p.transform.scaling = v === "manual" ? { manual: manual(p) } : v; }), zoom,
@@ -568,14 +576,17 @@ function devicePage(id) {
     }
     syncs.forEach((sync) => sync());
   };
+  const [profiles, updateProfiles] = profileBar();
+  syncs.push(updateProfiles);
 
   return h("div", {},
     h("div", { class: "row title" }, h("h1", {}, device().name), h("span", { class: "muted" }, `${device().width} × ${device().height}`), link),
+    profiles,
     h("div", { class: "columns" },
       h("div", {},
         h("div", { class: "card" }, h("div", { class: "stage" }, canvas), status, problems,
           h("div", { class: "row", style: "justify-content:center" }, play, stop, undo),
-          h("p", { class: "hint", style: "text-align:center" }, "Changes show on the display at once.")),
+          h("p", { class: "hint", style: "text-align:center" }, "Changes show on the display at once and are saved in the current profile.")),
         h("div", { class: "card" }, h("h2", {}, "How the display is mounted"),
           segments(turns, (_, c) => c.orientation, (_, c, v) => { c.orientation = v; }),
           h("p", { class: "hint" }, "If pictures look upside down or sideways on the hardware, turn them here. The preview always shows how it should look."))),
@@ -615,6 +626,86 @@ addEventListener("drop", (e) => {
   document.body.classList.remove("dropping");
   if (currentDevice()) dropTarget?.([...e.dataTransfer.files]);
 });
+
+// ---- Profiles ----
+
+/** Why the displays show this profile, if a program started it. */
+function automatic() {
+  const before = state.scenes.find((s) => s.id === state.return_to);
+  return before && before.id !== state.active_scene ? `Started by a program. ${before.name} returns when it ends.` : "";
+}
+
+/** One button for every profile. */
+function profileBar() {
+  const list = h("div", { class: "row", role: "group", "aria-label": "Profile" });
+  const note = h("span", { class: "muted" });
+  let key = "";
+  const update = () => {
+    note.textContent = automatic();
+    const next = JSON.stringify([state.active_scene, state.scenes.map((s) => [s.id, s.name])]);
+    if (next === key) return;
+    key = next;
+    list.replaceChildren(...state.scenes.map(({ id, name }) => h("button", { class: id === state.active_scene ? "chip on" : "chip",
+      "aria-pressed": id === state.active_scene, onclick: () => id !== state.active_scene && send("select_scene", { id }) }, name)));
+  };
+  return [h("div", { class: "row profiles" }, h("span", { class: "muted" }, "Profile"), list,
+    h("button", { title: "Add and edit profiles", onclick: () => open("profiles") }, "Edit…"), note), update];
+}
+
+function profilesPage() {
+  const list = h("div", {});
+  const note = h("p", { class: "muted" });
+  const running = h("datalist", { id: "running" });
+  const search = async () => running.replaceChildren(...(await invoke("programs")).map((value) => h("option", { value })));
+  search().catch(console.error);
+  const card = (scene) => {
+    const active = scene.id === state.active_scene;
+    const change = (values) => send("change_scene", { id: scene.id, name: scene.name, programs: scene.programs, ...values });
+    const name = h("input", { type: "text", class: "name", value: scene.name, maxLength: 40, "aria-label": "Name of the profile",
+      onchange: () => { key = ""; change({ name: name.value }); } });
+    const program = h("input", { type: "text", list: "running", maxLength: 200, placeholder: "game.exe", "aria-label": `Program for ${scene.name}`,
+      onfocus: () => search().catch(console.error), onkeydown: (e) => e.key === "Enter" && add() });
+    const add = () => {
+      if (!program.value.trim()) return program.focus();
+      change({ programs: [...scene.programs, program.value] });
+    };
+    const remove = h("button", { class: "danger", disabled: active || scene.id === state.return_to,
+      title: active ? "Choose another profile first" : "", onclick: () => {
+        if (remove.textContent === "Delete?") return send("delete_scene", { id: scene.id });
+        remove.textContent = "Delete?";
+        setTimeout(() => { remove.textContent = "Delete"; }, 3000);
+      } }, "Delete");
+    return h("div", { class: active ? "card profile on" : "card profile" },
+      h("div", { class: "row" }, name, h("span", { class: "grow" }),
+        h("button", { class: active ? "" : "primary", disabled: active, onclick: () => send("select_scene", { id: scene.id }) }, active ? "In use" : "Use"), remove),
+      h("p", { class: "hint", style: "margin:14px 0 8px" }, "Use it by itself while one of these programs runs:"),
+      h("div", { class: "row" }, scene.programs.map((p) => h("span", { class: "tag" }, p,
+        h("button", { title: "Remove", "aria-label": `Remove ${p}`, onclick: () => change({ programs: scene.programs.filter((q) => q !== p) }) }, "×"))),
+      program, h("button", { onclick: add }, "Add program")));
+  };
+  let key = "";
+  refresh = () => {
+    note.textContent = automatic();
+    const next = JSON.stringify([state.scenes.map((s) => [s.id, s.name, s.programs]), state.active_scene, state.return_to]);
+    // An unfinished entry is not thrown away, except by the user's own change.
+    if (next === key) return;
+    key = next;
+    list.replaceChildren(...state.scenes.map(card));
+  };
+  const fresh = h("input", { type: "text", maxLength: 40, placeholder: "Name, such as Gaming", "aria-label": "Name of the new profile", onkeydown: (e) => e.key === "Enter" && create() });
+  const create = () => {
+    if (!fresh.value.trim()) return fresh.focus();
+    send("add_scene", { name: fresh.value });
+    fresh.value = "";
+  };
+  return h("div", { style: "max-width:760px" }, h("h1", {}, "Profiles"),
+    h("p", { class: "muted" }, "A profile keeps what all displays show. Changes on the pages of the displays are saved in the profile in use."),
+    h("div", { class: "card" }, h("h2", {}, "New profile"),
+      h("div", { class: "row" }, fresh, h("button", { class: "primary", onclick: create }, "Create")),
+      h("p", { class: "hint" }, "It starts as a copy of what the displays show now, and is used at once.")),
+    note, list, running,
+    h("p", { class: "hint" }, "To find the name of a game, start it and choose it in the list of running programs. Omni LCD only looks at the names of running programs, every 5 seconds. It does not touch the programs themselves."));
+}
 
 // ---- Dashboard ----
 
@@ -728,7 +819,7 @@ function dashboardPage() {
     gpu.textContent = hardware().gpu_name ?? "";
   });
   refresh = () => updates.forEach((update) => update());
-  return h("div", {}, h("h1", {}, "Dashboard"),
+  return h("div", {}, h("h1", {}, "Dashboard"), add(profileBar()),
     h("section", {}, cards.length ? h("div", { class: "device-grid" }, cards) : emptyPage()),
     h("section", {}, h("div", { class: "row head" }, h("h2", {}, "Processor"), cpu),
       h("div", { class: "tiles" }, add(tile("cpu_load")), state.cpu_temperature && add(tile("cpu_temperature")), add(tile("coolant_temperature")), add(tile("memory_used", () => hardware().memory_total)))),
@@ -867,7 +958,7 @@ function settingsPage() {
       h("p", { class: "hint" }, "Animations that do not fit in the cache are decoded again on every pass, which uses more CPU.")),
     programsCard(syncs),
     h("button", { onclick: () => send("settings", { settings: {} }) }, "Restore default settings"),
-    h("p", { class: "hint" }, "Display profiles and programs are kept."));
+    h("p", { class: "hint" }, "Profiles and programs are kept."));
 }
 
 /** Access for other programs on this computer. */
@@ -959,7 +1050,7 @@ function aboutPage() {
       "Omni LCD Controller is an independent, unofficial open-source project. It is not affiliated with, endorsed by, or sponsored by Thermaltake. Thermaltake and related product names belong to their respective owners."));
 }
 
-const PAGES = { dashboard: dashboardPage, request: requestPage, settings: settingsPage, diagnostics: diagnosticsPage, about: aboutPage };
+const PAGES = { dashboard: dashboardPage, profiles: profilesPage, request: requestPage, settings: settingsPage, diagnostics: diagnosticsPage, about: aboutPage };
 window.openPage = open; // called by the tray menu
 addEventListener("contextmenu", (e) => { if (!e.target.closest("input, pre")) e.preventDefault(); });
 repeat(load, 500);

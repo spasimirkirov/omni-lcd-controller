@@ -12,6 +12,7 @@ use crate::media::RenderOptions;
 use crate::media::transform::{Rotation, Transform};
 use crate::overlay::Overlay;
 use crate::player::Media;
+use crate::scenes::Scene;
 
 const BACKGROUND_QUALITY: u8 = 92;
 pub const SCHEMA_VERSION: u32 = 1;
@@ -152,6 +153,14 @@ pub struct Config {
     /// By device ID.
     #[serde(default)]
     pub devices: BTreeMap<String, DeviceConfig>,
+    /// Never empty after loading.
+    #[serde(default)]
+    pub scenes: Vec<Scene>,
+    #[serde(default)]
+    pub active_scene: u32,
+    /// The scene that comes back when the program that replaced it ends.
+    #[serde(default)]
+    pub return_to: Option<u32>,
 }
 
 impl Default for Config {
@@ -161,6 +170,9 @@ impl Default for Config {
             settings: Settings::default(),
             api: Api::default(),
             devices: BTreeMap::new(),
+            scenes: Vec::new(),
+            active_scene: 0,
+            return_to: None,
         }
     }
 }

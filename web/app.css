@@ -114,10 +114,19 @@ body.dropping main { outline: 2px dashed var(--accent); outline-offset: -8px; }
 pre { background: var(--side); padding: 14px; border-radius: 8px; overflow: auto; font: 12px/1.5 Consolas, monospace; }
 @media (max-width: 960px) { .columns { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { body { grid-template-columns: 1fr; } #sidebar { position: static; height: auto; } }
+.profiles { margin: 14px 0 18px; }
+.chip { border-radius: 999px; }
+.chip.on { background: var(--accent); color: #0b1417; font-weight: 600; }
+.chip.on:hover:not(:disabled) { background: #67e3f5; }
+.tag { display: inline-flex; align-items: center; gap: 2px; background: var(--field); border-radius: 6px; padding-left: 10px; }
+.tag button { background: none; color: var(--muted); padding: 4px 9px; }
+.profile.on { border-color: var(--accent); }
+.profile input.name { font-weight: 600; font-size: 15px; width: 260px; max-width: 100%; }
 .programs { margin-top: 12px; }
 .program { border-top: 1px solid var(--line, #2a2f38); padding: 10px 0; }
 .problem { color: var(--bad); }
 input[type="text"][readonly] { font-family: Consolas, monospace; flex: 1; }
-#sidebar [data-page="request"] { margin-top: 10px; color: var(--muted); }
+#sidebar [data-page="profiles"] { margin-top: 10px; }
+#sidebar [data-page="request"] { color: var(--muted); }
 #sidebar [data-page="request"].on { color: var(--accent); }
 .grid .row > input[type="text"] { flex: 1; max-width: 420px; }
